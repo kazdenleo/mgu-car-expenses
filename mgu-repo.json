@@ -34,6 +34,23 @@
         "output": "dist/{id}@{version}.tgz",
         "shared": ["kit/runtime", "kit/platform", "kit/tools", "kit/icons", "kit/localization"]
       }
+    },
+    {
+      "id": "cabin_nearby",
+      "kind": "app",
+      "path": "apps/cabin_nearby",
+      "manifest": "app.json",
+      "title": "Рядом",
+      "description": "Интересное рядом по GPS: факты и вопросы (локальные якоря + Википедия)",
+      "mguHmi": ["ID7", "ID8"],
+      "requires": { "idrive7-renderd": "2.1.15" },
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": ["kit/runtime", "kit/platform", "kit/tools", "kit/icons", "kit/localization"]
+      }
     }
   ]
 }
