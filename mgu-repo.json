@@ -24,7 +24,7 @@
       "path": "apps/cabin_lights",
       "manifest": "app.json",
       "title": "Подсветка",
-      "description": "Безопасная ambient: слоты BMW, режим езды, мягко по оборотам (без LIN/стробоскопа)",
+      "description": "Ambient BMW: слоты OEM, режим езды/обороты, LIN эффекты поворотник/дверь/аварийка",
       "mguHmi": ["ID7", "ID8"],
       "requires": { "idrive7-renderd": "2.1.15" },
       "build": {

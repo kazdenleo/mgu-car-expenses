@@ -1,18 +1,18 @@
 {
   "id": "cabin_lights",
   "title": "Подсветка",
-  "description": "Безопасная ambient-подсветка: штатные цвета BMW, режим езды, мягкая реакция на обороты. Без LIN/стробоскопа.",
+  "description": "Ambient BMW: штатные цвета, режим езды, обороты + эффекты LIN (поворотник / дверь / аварийка). Без стробоскопа.",
   "texts": {
     "en": {
       "title": "Cabin lights",
-      "description": "Safe ambient light: OEM BMW colour slots, drive-mode colours, gentle RPM mapping. No LIN/strobe."
+      "description": "OEM BMW colours, drive/RPM modes, plus LIN turn/door/hazard overlays. No exterior strobe."
     },
     "ru": {
       "title": "Подсветка",
-      "description": "Штатные цвета BMW, цвет по режиму езды, мягко по оборотам. Без записи в BDC LIN и без стробоскопа."
+      "description": "Штатные цвета BMW, режим езды и обороты; эффекты LIN поворотник/дверь/аварийка. Без стробоскопа."
     }
   },
-  "version": "0.1.0",
+  "version": "0.2.0",
   "vendor": "custom",
   "loggingId": "OACL",
   "iconGlyph": "bulb",
@@ -33,9 +33,31 @@
       "_optional": "engine RPM for gentle colour map",
       "statusEngineSpeed2": "rs"
     },
+    "de.bmw.infotainment.vehicle.Vehicle": {
+      "_optional": "day or night: dimmer at night",
+      "statusDayNightChangeOver": "rs"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "locked and left: give lights back so the car can sleep",
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
+    },
+    "de.bmw.body.Light": {
+      "_optional": "turn signals / hazards for LIN glow",
+      "StatusFunctionsIndicators": "s"
+    },
+    "de.bmw.body.DoorsWindowsRoofMirrors": {
+      "_optional": "open doors for red blink",
+      "CentralLockingSystemAndPanelStatus": "s"
+    },
     "de.bmw.infotainment.vehicle.Vehicle2": {
-      "_optional": "speed (demo / parked heuristics)",
+      "_optional": "speed (activity / parked heuristics)",
       "statusCarSpeed2": "rs"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": ["sendTasuRequest"],
+      "_broadcasts": ["sendTasuResponse"]
     }
   },
   "screens": [
@@ -64,6 +86,18 @@
     {"key": "rpmHighSlot", "label": "Слот у красной зоны", "type": "number", "default": 3, "steps": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
     {"key": "rpmRedline", "label": "Красная зона, об/мин", "type": "number", "default": 6500, "steps": [4500, 5000, 5500, 6000, 6500, 7000, 7500]},
     {"key": "restore", "label": "Вернуть свой цвет (выкл/Stop)", "type": "choice", "default": "on", "options": [["on", "Да"], ["off", "Нет"]]},
+    {"key": "turnGlow", "label": "Поворотник — зелёное свечение", "type": "bool", "default": true},
+    {"key": "doorRed", "label": "Открытая дверь — красный", "type": "bool", "default": true},
+    {"key": "hazardRed", "label": "Аварийка — красный пульс", "type": "bool", "default": true},
+    {"key": "blinkBoth", "label": "Мигать обеими полосами двери", "type": "bool", "default": false},
+    {"key": "footwellDoor", "label": "Ноги: белый свет при открытой двери", "type": "bool", "default": true},
+    {"key": "footwellCar", "label": "Ноги всегда штатно", "type": "bool", "default": false},
+    {"key": "doorCar", "label": "Дверь: штатное предупреждение BDC", "type": "bool", "default": false},
+    {"key": "nightDim", "label": "Тусклее ночью", "type": "bool", "default": true},
+    {"key": "dayOff", "label": "Выкл днём", "type": "bool", "default": false},
+    {"key": "drive", "label": "Руль", "type": "choice", "default": "lhd", "options": [["lhd", "Левый"], ["rhd", "Правый"]]},
+    {"key": "decorWith", "label": "Декор со слоем", "type": "choice", "default": "upper", "options": [["upper", "Верх"], ["lower", "Низ"]]},
+    {"key": "on", "label": "LIN RGB look (внутр.)", "type": "bool", "default": false},
     {"key": "carKind", "label": "Тип авто", "type": "choice", "default": "ice", "options": [["ice", "Бензин/дизель"], ["hybrid", "PHEV"]]},
     {"key": "theme", "label": "Colour theme", "type": "choice", "default": "m_tricolour", "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]]},
     {"key": "layout", "label": "Screen layout", "type": "choice", "default": "full", "options": [["full", "Full screen"], ["standard", "Standard"]]},

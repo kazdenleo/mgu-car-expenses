@@ -1,18 +1,20 @@
 'use strict';
 /**
- * Cabin lights — safe BMW ambient control for iDrive 7/8.
- * OEM colour slots only; drive-mode and gentle RPM mapping.
- * No LIN/BDC bus writes, no exterior strobe.
+ * Cabin lights — BMW ambient for iDrive 7/8.
+ * OEM colour slots + LIN overlays (turn glow / door red / hazard red).
+ * No exterior strobe.
  */
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const AmbientMod = require('./ambient');
+const { startFx } = require('./fx');
 
-const PAGES = ['now', 'mode', 'slots', 'safety'];
+const PAGES = ['now', 'mode', 'slots', 'fx', 'safety'];
 const PAGE_TITLE = {
   now: 'Сейчас',
   mode: 'Режим',
   slots: 'Цвета',
+  fx: 'Эффекты',
   safety: 'Безопасность',
 };
 const APP_MODES = [
@@ -20,6 +22,13 @@ const APP_MODES = [
   { id: 'manual', title: 'Ручной цвет' },
   { id: 'drive', title: 'По режиму езды' },
   { id: 'rpm', title: 'По оборотам' },
+];
+const FX_TOGGLES = [
+  { key: 'turnGlow', title: 'Поворотник — зелёное свечение' },
+  { key: 'doorRed', title: 'Открытая дверь — красный миг' },
+  { key: 'hazardRed', title: 'Аварийка — красный пульс' },
+  { key: 'blinkBoth', title: 'Мигать обеими полосами двери' },
+  { key: 'footwellDoor', title: 'Ноги: белый свет при открытой двери' },
 ];
 
 function setPref(settings, log, key, value) {
@@ -40,6 +49,8 @@ mgu.run({
     await amb.start();
     amb.applyMode();
 
+    const fx = await startFx(bg);
+
     let lastRpm = 0;
     bg.signals.watch('de.bmw.infotainment.vehicle.CDS', '1', {
       statusEngineSpeed2: function (v) {
@@ -54,11 +65,12 @@ mgu.run({
 
     bg.onPanic(function (on) {
       amb.hold(on);
+      if (fx && fx.hold) fx.hold(on);
       if (!on) amb.applyMode();
     });
 
-    bg.log.info('cabin_lights background: OEM ambient + drive/RPM');
-    return { amb: amb, getRpm: function () { return lastRpm; } };
+    bg.log.info('cabin_lights background: OEM ambient + LIN fx');
+    return { amb: amb, fx: fx, getRpm: function () { return lastRpm; } };
   },
 
   async start(ctx) {
@@ -75,14 +87,17 @@ mgu.run({
     if (!shared) {
       const amb = new AmbientMod.Ambient({ settings: settings, signals: sig, log: log });
       await amb.start();
-      shared = { amb: amb, getRpm: function () { return 0; } };
+      const fx = await startFx({ settings: settings, signals: sig, log: log, dataDir: null });
+      shared = { amb: amb, fx: fx, getRpm: function () { return 0; } };
       amb.applyMode();
     }
     const amb = shared.amb;
+    const fx = shared.fx || {};
 
     let page = 'now';
     let modeIdx = 0;
     let slotIdx = Math.max(0, (Number(settings.get('manualSlot')) || 1) - 1);
+    let fxIdx = 0;
     let flash = '';
     let flashAt = 0;
     let tick = 0;
@@ -109,8 +124,16 @@ mgu.run({
       say(APP_MODES.filter(function (m) { return m.id === id; })[0].title);
     }
 
+    function toggleFx(key) {
+      const next = settings.get(key) !== true;
+      setPref(settings, log, key, next);
+      say((FX_TOGGLES.filter(function (t) { return t.key === key; })[0] || { title: key }).title
+        + ': ' + (next ? 'вкл' : 'выкл'));
+    }
+
     ctx.onPanic(guard('panic', function (on) {
       amb.hold(on);
+      if (fx && fx.hold) fx.hold(on);
       say(on ? 'Stop all — подсветка отдана машине' : 'Stop all снят');
       if (!on) amb.applyMode();
     }));
@@ -120,6 +143,8 @@ mgu.run({
         modeIdx = (modeIdx + 1) % APP_MODES.length;
       } else if (page === 'slots') {
         slotIdx = (slotIdx + 1) % AmbientMod.SLOTS;
+      } else if (page === 'fx') {
+        fxIdx = (fxIdx + 1) % FX_TOGGLES.length;
       } else if (page === 'now') {
         modeIdx = (modeIdx + 1) % APP_MODES.length;
         applyAppMode(APP_MODES[modeIdx].id);
@@ -142,6 +167,10 @@ mgu.run({
         say('Цвет BMW #' + n);
         return;
       }
+      if (page === 'fx') {
+        toggleFx(FX_TOGGLES[fxIdx].key);
+        return;
+      }
       if (page === 'safety') {
         setPref(settings, log, 'restore', settings.get('restore') === 'off' ? 'on' : 'off');
         say('Возврат цвета: ' + (settings.get('restore') === 'off' ? 'выкл' : 'вкл'));
@@ -155,6 +184,10 @@ mgu.run({
       }
       if (page === 'slots') {
         doAdj();
+        return;
+      }
+      if (page === 'fx') {
+        toggleFx(FX_TOGGLES[fxIdx].key);
         return;
       }
       if (page === 'now' || page === 'safety') {
@@ -186,25 +219,36 @@ mgu.run({
       return shared.getRpm() || 0;
     }
 
+    function fxStatusLine() {
+      if (!fx || !fx.ready) return 'LIN: нет diag / не готово';
+      const n = fx.count || 0;
+      if (!n) return 'LIN: поиск модулей…';
+      return 'LIN: ' + n + ' ламп' + (fx.blind ? ' (blind)' : '')
+        + (fx.away ? ' · parked' : '');
+    }
+
     function drawNow(cv, t) {
       header(cv, t, 'Состояние');
       const mode = settings.get('mode') || 'off';
       const slot = amb.slot();
       const drive = amb.mode();
       const rpm = liveRpm();
-      cv.text(APP_MODES.filter(function (m) { return m.id === mode; })[0].title, 800, 180, 44, t.text, { align: 'center', font: 'bold' });
+      cv.text(APP_MODES.filter(function (m) { return m.id === mode; })[0].title, 800, 170, 44, t.text, { align: 'center', font: 'bold' });
       cv.text('Слот BMW  ' + (slot != null ? ('#' + slot) : '—')
-        + (amb.own() != null ? ('   ·  свой #' + amb.own()) : ''), 800, 250, 28, t.dim || t.text, { align: 'center', font: 'label' });
+        + (amb.own() != null ? ('   ·  свой #' + amb.own()) : ''), 800, 235, 28, t.dim || t.text, { align: 'center', font: 'label' });
       cv.text('Режим езды  ' + (drive || '—')
-        + '     Об/мин  ' + (rpm ? Math.round(rpm) : '—'), 800, 310, 28, t.text, { align: 'center', font: 'label' });
+        + '     Об/мин  ' + (rpm ? Math.round(rpm) : '—'), 800, 290, 28, t.text, { align: 'center', font: 'label' });
+      cv.text(fxStatusLine(), 800, 345, 24, t.dim || t.text, { align: 'center', font: 'label' });
+      const fxOn = [];
+      if (settings.get('turnGlow') === true) fxOn.push('поворотник');
+      if (settings.get('doorRed') === true) fxOn.push('дверь');
+      if (settings.get('hazardRed') === true) fxOn.push('аварийка');
+      cv.text(fxOn.length ? ('Эффекты: ' + fxOn.join(', ')) : 'Эффекты LIN выкл — вкладка «Эффекты»', 800, 395, 22,
+        fxOn.length ? (t.ok || t.dim) : (t.warn || t.dim), { align: 'center', font: 'label' });
       if (!amb.available) {
-        cv.text('Нет ответа ComfortFunctionIuK — цвет может не меняться на этой машине', 800, 380, 22, t.warn || t.dim, { align: 'center', font: 'label' });
-      } else if (amb.error) {
-        cv.text('Ошибка: ' + amb.error, 800, 380, 22, t.danger || t.warn, { align: 'center', font: 'label' });
-      } else {
-        cv.text('Только штатные слоты OEM · без LIN / стробоскопа', 800, 380, 22, t.ok || t.dim, { align: 'center', font: 'label' });
+        cv.text('Нет ответа ComfortFunctionIuK — OEM-цвет может не меняться', 800, 450, 20, t.warn || t.dim, { align: 'center', font: 'label' });
       }
-      cv.text('Выбор — сменить режим · Изменить — применить · Действие — выкл', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('Выбор — режим · Изменить — применить · Действие — выкл', 800, 500, 20, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawMode(cv, t) {
@@ -237,18 +281,32 @@ mgu.run({
       cv.text('Выбор — слот · Изменить — применить как ручной', 800, 500, 20, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
+    function drawFx(cv, t) {
+      header(cv, t, 'Анимации LIN (BDC)');
+      cv.text(fxStatusLine(), 800, 140, 22, t.dim || t.text, { align: 'center', font: 'label' });
+      for (let i = 0; i < FX_TOGGLES.length; i++) {
+        const y = 185 + i * 52;
+        if (i === fxIdx) cv.fillRect(80, y - 26, 1440, 48, 'rgba(255,255,255,0.08)');
+        const on = settings.get(FX_TOGGLES[i].key) === true;
+        cv.text(FX_TOGGLES[i].title, 120, y, 26, t.text, { font: 'label' });
+        cv.text(on ? 'ВКЛ' : 'выкл', 1480, y, 24, on ? (t.ok || t.text) : (t.dim || t.text), { align: 'right', font: 'bold' });
+      }
+      cv.text('Без стробоскопа фар · Не запускайте вместе с Ambient Config', 800, 470, 20, t.warn || t.dim, { align: 'center', font: 'label' });
+      cv.text('Выбор — строка · Изменить / Действие — вкл/выкл', 800, 505, 20, t.dim || t.text, { align: 'center', font: 'label' });
+    }
+
     function drawSafety(cv, t) {
       header(cv, t, 'Правила безопасности');
       const lines = [
-        '• Только слоты FARBAUSWAHL_1…12 штатного меню BMW',
-        '• Не пишем в BDC LIN / aftermarket LED / фары',
-        '• Не чаще 1 раза в 1.5 с; яркость и прочие режимы не трогаем',
+        '• Цвет: только слоты FARBAUSWAHL_1…12 штатного меню BMW',
+        '• Эффекты: запись в BDC LIN (как Ambient Config) — поворотник / дверь / аварийка',
+        '• Стробоскоп фар и light show — не включены',
+        '• При locked & left эффекты гасятся, чтобы машина засыпала',
         '• Stop all и «Выкл» возвращают ваш цвет (если включено)',
-        '• Радио/CarPlay в такт — не используем (нет безопасного audio tap)',
-        '• RPM-режим: мягкая смена слота idle→redline, без резких вспышек',
+        '• Не вместе с Ambient Config / Iterio Comfort на ту же LIN',
       ];
       for (let i = 0; i < lines.length; i++) {
-        cv.text(lines[i], 80, 160 + i * 42, 24, t.text, { font: 'label' });
+        cv.text(lines[i], 80, 155 + i * 40, 22, t.text, { font: 'label' });
       }
       cv.text('Возврат цвета: ' + (settings.get('restore') === 'off' ? 'выкл' : 'вкл')
         + '  ·  Изменить — переключить', 800, 480, 22, t.dim || t.text, { align: 'center', font: 'label' });
@@ -265,10 +323,11 @@ mgu.run({
       if (page === 'now') drawNow(cv, t);
       else if (page === 'mode') drawMode(cv, t);
       else if (page === 'slots') drawSlots(cv, t);
+      else if (page === 'fx') drawFx(cv, t);
       else drawSafety(cv, t);
       await ui.image('MAIN_GFX', cv);
     }));
 
-    log.info('cabin_lights started v0.1.0 safe OEM ambient');
+    log.info('cabin_lights started v0.2.0 OEM + LIN fx');
   },
 });
