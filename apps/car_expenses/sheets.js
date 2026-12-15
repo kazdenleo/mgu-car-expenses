@@ -16,11 +16,11 @@ function clamp(v, min, max) {
 }
 
 /**
- * Turn knob by `step`, press = save. Good for km (1000), money (100/500), months (1).
+ * Turn knob by `step`, press = save. Good for km (1000), money (±10), months (1).
  */
 function stepperSheet(opts) {
   let value = Number(opts.value) || 0;
-  const step = opts.step || 1000;
+  const step = opts.step || 10;
   const unit = opts.unit || '';
   const format = opts.format || function (v) {
     const s = String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -60,6 +60,110 @@ function stepperSheet(opts) {
       this.controller = true;
       if (opts.onDone) opts.onDone(value);
       return 'close';
+    },
+    back() { return 'close'; },
+    top() { return true; },
+  };
+  return sh;
+}
+
+/**
+ * On-screen number pad for amounts (iDrive has no free text keyboard for apps).
+ * Knob moves between keys; press activates; ±step buttons for fine tweak.
+ */
+function numpadSheet(opts) {
+  const maxDigits = opts.maxDigits || 7;
+  const max = opts.max != null ? opts.max : 9999999;
+  const min = opts.min != null ? opts.min : 0;
+  const unit = opts.unit || '';
+  const step = opts.step != null ? opts.step : 10;
+  let digits = '';
+  const initial = Math.round(Number(opts.value) || 0);
+  if (initial > 0) digits = String(initial);
+
+  // 1 2 3 | 4 5 6 | 7 8 9 | ⌫ 0 OK | −step +step
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', 'OK', '−' + step, '+' + step];
+  let focus = 11; // OK
+  let controller = false;
+
+  function valueOf() {
+    if (!digits) return 0;
+    const n = parseInt(digits, 10);
+    return isFinite(n) ? n : 0;
+  }
+
+  function setValue(n) {
+    const v = clamp(Math.round(n), min, max);
+    digits = v === 0 ? '' : String(v).slice(0, maxDigits);
+  }
+
+  function tap(key) {
+    if (key === 'OK') {
+      if (opts.onDone) opts.onDone(clamp(valueOf(), min, max));
+      return 'close';
+    }
+    if (key === '⌫') {
+      digits = digits.slice(0, -1);
+      return null;
+    }
+    if (key.indexOf('+') === 0) {
+      setValue(valueOf() + step);
+      return null;
+    }
+    if (key.indexOf('−') === 0 || key.indexOf('-') === 0) {
+      setValue(valueOf() - step);
+      return null;
+    }
+    if (digits.length >= maxDigits) return null;
+    if (digits === '0') digits = key;
+    else digits += key;
+    if (valueOf() > max) digits = String(max);
+    return null;
+  }
+
+  const sh = {
+    title: opts.title || '',
+    draw(r, t) {
+      r.clear(t.bg);
+      const S = t.sel || t.accent;
+      r.text(opts.title || 'Сумма', 800, 56, 26, t.dim || t.text, { align: 'center', font: 'label' });
+      const shown = (digits || '0').replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + (unit ? ' ' + unit : '');
+      r.text(shown, 800, 120, 64, t.text, { align: 'center', font: 'num' });
+      r.text('Шайба — клавиша · Нажатие — ввод · ±' + step + ' · Назад — отмена', 800, 168, 20, t.dim || t.text, { align: 'center', font: 'label' });
+
+      const targets = [];
+      const cols = 3;
+      const bw = 160;
+      const bh = 56;
+      const gapX = 24;
+      const gapY = 14;
+      const startX = 800 - (cols * bw + (cols - 1) * gapX) / 2;
+      const startY = 196;
+
+      for (let i = 0; i < keys.length; i++) {
+        const row = Math.floor(i / cols);
+        const col = i % cols;
+        const x = startX + col * (bw + gapX);
+        const y = startY + row * (bh + gapY);
+        const on = controller && i === focus;
+        const isOk = keys[i] === 'OK';
+        pill(r, t, x, y, bw, bh, keys[i], on || isOk, isOk ? { color: S } : undefined);
+        targets.push({
+          x: x, y: y, w: bw, h: bh,
+          act: (function (k) {
+            return function () { controller = true; focus = keys.indexOf(k); return tap(k); };
+          })(keys[i]),
+        });
+      }
+      return targets;
+    },
+    move(d) {
+      controller = true;
+      focus = (focus + d + keys.length) % keys.length;
+    },
+    press() {
+      controller = true;
+      return tap(keys[focus]);
     },
     back() { return 'close'; },
     top() { return true; },
@@ -289,6 +393,7 @@ function withChild(base) {
 
 module.exports = {
   stepperSheet: stepperSheet,
+  numpadSheet: numpadSheet,
   pickListSheet: pickListSheet,
   intervalCardSheet: intervalCardSheet,
   workCardSheet: workCardSheet,

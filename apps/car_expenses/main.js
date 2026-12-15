@@ -21,8 +21,8 @@ const PAGE_TITLE = {
   settings: 'Настройки',
   draft: 'Заправка',
 };
-/** Amount steps for quick + on Add (double-tap Adj cycles). Default 1000. */
-const ADJ_STEPS = [100, 500, 1000, 5000];
+/** Amount steps for quick + on Add (double-tap Adj cycles). Default 10. */
+const ADJ_STEPS = [10, 50, 100, 500, 1000];
 const L_STEPS = [1, 5, 10];
 const TITLE_PRESETS = [
   'Диагностика',
@@ -178,7 +178,7 @@ mgu.run({
     let catIdx = 0;
     let amount = 0;
     let liters = 0;
-    let adjMode = 2; // default +1000 руб
+    let adjMode = 0; // default +10
     let journalIdx = 0;
     let intervalIdx = 0;
     let worksIdx = 0;
@@ -401,10 +401,10 @@ mgu.run({
           }));
         },
         onAmount: function () {
-          card.openChild(Sheets.stepperSheet({
-            title: 'Сумма',
+          card.openChild(Sheets.numpadSheet({
+            title: 'Сумма работы',
             value: d.amount || 0,
-            step: 500,
+            step: 10,
             min: 0,
             max: 5000000,
             unit: 'руб',
@@ -500,12 +500,13 @@ mgu.run({
     }
 
     function openFuelPrice() {
-      openSheet(Sheets.stepperSheet({
+      openSheet(Sheets.numpadSheet({
         title: 'Цена литра',
         value: Number(settings.get('fuelPrice')) || 60,
         step: 1,
         min: 0,
         max: 500,
+        maxDigits: 4,
         unit: curSym() === 'RUB' ? 'руб' : curSym(),
         onDone: function (v) { setPref('fuelPrice', v); say('Цена: ' + money(v, curSym())); },
       }));
@@ -765,64 +766,63 @@ mgu.run({
         return;
       }
       if (page === 'add') {
-        if (!(amount > 0)) {
-          openSheet(Sheets.stepperSheet({
-            title: 'Сумма траты',
-            value: amount || 0,
-            step: 500,
-            min: 0,
-            max: 5000000,
-            unit: 'руб',
-            onDone: function (v) { amount = v; say(money(v, cur)); },
-          }));
-          return;
-        }
         const list = cats();
         const cat = list[catIdx] || list[0];
         if (!cat) { say('Нет категорий'); return; }
-        store.add({
-          category: cat.id,
-          amount: amount,
-          liters: cat.id === 'fuel' && liters > 0 ? liters : null,
-          odometerKm: liveOdo(),
-          note: cat.id === 'fuel' ? fuelTypeLabel() : '',
-        });
-        say('Сохранено: ' + cat.title + ' ' + money(amount, cur));
-        amount = 0;
-        liters = 0;
-        page = 'journal';
-        journalIdx = 0;
+        openSheet(Sheets.numpadSheet({
+          title: cat.title + ' — сумма',
+          value: amount || 0,
+          step: 10,
+          min: 0,
+          max: 5000000,
+          unit: 'руб',
+          onDone: function (v) {
+            amount = v;
+            if (!(amount > 0)) { say('Введите сумму'); return; }
+            store.add({
+              category: cat.id,
+              amount: amount,
+              liters: cat.id === 'fuel' && liters > 0 ? liters : null,
+              odometerKm: liveOdo(),
+              note: cat.id === 'fuel' ? fuelTypeLabel() : '',
+            });
+            say('Сохранено: ' + cat.title + ' ' + money(amount, cur));
+            amount = 0;
+            liters = 0;
+            page = 'journal';
+            journalIdx = 0;
+          },
+        }));
         return;
       }
       if (page === 'draft') {
         const d = store.getDraft();
         if (!d) { page = 'summary'; return; }
-        const pay = amount > 0 ? amount : (d.suggestedAmount || 0);
-        if (!(pay > 0)) {
-          openSheet(Sheets.stepperSheet({
-            title: 'Сумма заправки',
-            value: d.suggestedAmount || 0,
-            step: 100,
-            min: 0,
-            max: 500000,
-            unit: 'руб',
-            onDone: function (v) { amount = v; },
-          }));
-          return;
-        }
-        store.add({
-          category: 'fuel',
-          amount: pay,
-          liters: d.liters,
-          odometerKm: d.odometerKm,
-          auto: true,
-          note: fuelTypeLabel() + ' · авто',
-        });
-        store.clearDraft();
-        amount = 0;
-        say('Заправка записана: ' + money(pay, cur));
-        page = 'journal';
-        journalIdx = 0;
+        const suggested = amount > 0 ? amount : (d.suggestedAmount || 0);
+        openSheet(Sheets.numpadSheet({
+          title: 'Сумма заправки',
+          value: suggested || 0,
+          step: 10,
+          min: 0,
+          max: 500000,
+          unit: 'руб',
+          onDone: function (v) {
+            if (!(v > 0)) { say('Введите сумму'); return; }
+            store.add({
+              category: 'fuel',
+              amount: v,
+              liters: d.liters,
+              odometerKm: d.odometerKm,
+              auto: true,
+              note: fuelTypeLabel() + ' · авто',
+            });
+            store.clearDraft();
+            amount = 0;
+            say('Заправка записана: ' + money(v, cur));
+            page = 'journal';
+            journalIdx = 0;
+          },
+        }));
         return;
       }
       if (page === 'journal') {
@@ -923,7 +923,7 @@ mgu.run({
       const stepHint = (cat.id === 'fuel' && adjMode >= ADJ_STEPS.length)
         ? ('+' + L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length] + ' л')
         : ('+' + ADJ_STEPS[adjMode % ADJ_STEPS.length]);
-      cv.text('Выбор — категория · Изменить — ' + stepHint + ' (2× шаг) · Действие — сумма/сохранить', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('Выбор — категория · Изменить — ' + stepHint + ' (2× шаг) · Действие — клавиатура/сохранить', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawDraft(cv, t) {
@@ -937,7 +937,7 @@ mgu.run({
       cv.text('+' + d.liters + ' л', 800, 190, 72, t.text, { align: 'center', font: 'num' });
       const pay = amount > 0 ? amount : (d.suggestedAmount || 0);
       cv.text(money(pay, cur), 800, 320, 80, t.text, { align: 'center', font: 'num' });
-      cv.text('Действие — сохранить или открыть сумму шайбой', 800, 480, 22, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('Действие — клавиатура суммы и сохранить · Изменить — +шаг', 800, 480, 22, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawJournal(cv, t) {
@@ -1042,6 +1042,6 @@ mgu.run({
     }));
 
     if (store.getDraft()) page = 'draft';
-    log.info('car_expenses started v0.4.1 openOnRefuel + background tank');
+    log.info('car_expenses started v0.4.2 numpad amounts step 10');
   },
 });
