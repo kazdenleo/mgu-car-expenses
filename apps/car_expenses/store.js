@@ -621,6 +621,42 @@ Store.prototype.fuelEconomy = function () {
   };
 };
 
+/** Last N calendar months of totals (oldest → newest). */
+Store.prototype.monthHistory = function (n, when) {
+  const now = when || new Date();
+  const out = [];
+  const count = n || 6;
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 15);
+    const s = this.monthSummary(d);
+    out.push({
+      key: s.key,
+      label: s.key.slice(5), // MM
+      total: s.total,
+      fuel: s.fuel,
+      liters: s.liters,
+      km: s.km,
+    });
+  }
+  return out;
+};
+
+/**
+ * Trip cost estimate from average l/100 and price/L.
+ * @returns {{ liters, cost, lPer100, pricePerL }}
+ */
+Store.prototype.tripEstimate = function (km, pricePerL) {
+  const eco = this.fuelEconomy();
+  const l100 = eco.lPer100 > 0 ? eco.lPer100 : null;
+  const price = pricePerL > 0 ? pricePerL : (eco.avgPrice > 0 ? eco.avgPrice : null);
+  if (!(km > 0) || !l100) {
+    return { liters: null, cost: null, lPer100: l100, pricePerL: price };
+  }
+  const liters = (km / 100) * l100;
+  const cost = price != null ? liters * price : null;
+  return { liters: liters, cost: cost, lPer100: l100, pricePerL: price };
+};
+
 /** Dashboard bundle for the summary screen. */
 Store.prototype.dashboard = function (when, tankLiters, tankCap) {
   const now = when || new Date();
@@ -630,8 +666,6 @@ Store.prototype.dashboard = function (when, tankLiters, tankCap) {
   const eco = this.fuelEconomy();
   let rangeKm = null;
   if (tankLiters != null && eco.lPer100 > 0) {
-    rangeKm = Math.round((tankLiters / eco.lPer100) * 100);
-  } else if (tankLiters != null && tankCap > 0 && eco.lPer100 > 0) {
     rangeKm = Math.round((tankLiters / eco.lPer100) * 100);
   }
   const topCats = Object.keys(cur.byCat).map(function (id) {
@@ -644,6 +678,7 @@ Store.prototype.dashboard = function (when, tankLiters, tankCap) {
     eco: eco,
     rangeKm: rangeKm,
     topCats: topCats,
+    history: this.monthHistory(6, now),
     deltaTotal: prev.total > 0 ? cur.total - prev.total : null,
   };
 };

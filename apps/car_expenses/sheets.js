@@ -391,10 +391,79 @@ function withChild(base) {
   return sh;
 }
 
+/**
+ * Trip calculator: knob changes distance, shows liters + cost from avg l/100.
+ */
+function tripCalcSheet(opts) {
+  let km = Math.round(Number(opts.km) || 100);
+  const step = opts.step || 10;
+  const min = opts.min != null ? opts.min : 10;
+  const max = opts.max != null ? opts.max : 3000;
+  const l100 = opts.lPer100;
+  const price = opts.pricePerL;
+  const unit = opts.unit || 'руб';
+
+  function litersOf() {
+    if (!(l100 > 0) || !(km > 0)) return null;
+    return (km / 100) * l100;
+  }
+  function costOf() {
+    const L = litersOf();
+    if (L == null || !(price > 0)) return null;
+    return L * price;
+  }
+
+  const sh = {
+    title: opts.title || 'Калькулятор поездки',
+    draw(r, t) {
+      r.clear(t.bg);
+      const S = t.sel || t.accent;
+      r.text('Калькулятор поездки', 800, 70, 28, t.dim || t.text, { align: 'center', font: 'label' });
+      r.text(String(km).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' км', 800, 160, 72, t.text, { align: 'center', font: 'num' });
+      const L = litersOf();
+      const C = costOf();
+      r.text(L != null ? (L.toFixed(1) + ' л') : '— л', 500, 260, 40, t.text, { align: 'center', font: 'num' });
+      r.text(C != null
+        ? (String(Math.round(C)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' ' + unit)
+        : ('— ' + unit), 1100, 260, 40, t.text, { align: 'center', font: 'num' });
+      const hint = (l100 > 0 ? (l100.toFixed(1) + ' л/100') : 'нет расхода')
+        + (price > 0 ? (' · ' + price.toFixed(1) + ' ' + unit + '/л') : ' · нет цены');
+      r.text(hint, 800, 320, 24, t.dim || t.text, { align: 'center', font: 'label' });
+      r.text('Поворот — ±' + step + ' км   ·   Нажатие — OK', 800, 380, 22, t.dim || t.text, { align: 'center', font: 'label' });
+      const targets = [];
+      pill(r, t, 500, 430, 280, 56, '−' + step, false);
+      targets.push({
+        x: 500, y: 430, w: 280, h: 56,
+        act: function () { km = clamp(km - step, min, max); return null; },
+      });
+      pill(r, t, 820, 430, 280, 56, 'OK', true, { color: S });
+      targets.push({
+        x: 820, y: 430, w: 280, h: 56,
+        act: function () {
+          if (opts.onDone) opts.onDone({ km: km, liters: litersOf(), cost: costOf() });
+          return 'close';
+        },
+      });
+      return targets;
+    },
+    move(d) {
+      km = clamp(km + d * step, min, max);
+    },
+    press() {
+      if (opts.onDone) opts.onDone({ km: km, liters: litersOf(), cost: costOf() });
+      return 'close';
+    },
+    back() { return 'close'; },
+    top() { return true; },
+  };
+  return sh;
+}
+
 module.exports = {
   stepperSheet: stepperSheet,
   numpadSheet: numpadSheet,
   pickListSheet: pickListSheet,
+  tripCalcSheet: tripCalcSheet,
   intervalCardSheet: intervalCardSheet,
   workCardSheet: workCardSheet,
   withChild: withChild,

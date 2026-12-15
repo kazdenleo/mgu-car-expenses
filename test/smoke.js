@@ -79,5 +79,9 @@ assert.ok(Math.abs(eco.lPer100 - 8) < 0.2, 'l/100=' + eco.lPer100);
 assert.strictEqual(eco.samples, 1);
 const dash = ecoStore.dashboard(new Date(), 30, 60);
 assert.ok(dash.rangeKm != null && dash.rangeKm > 200);
+assert.strictEqual(dash.history.length, 6);
+const trip = ecoStore.tripEstimate(200, 60);
+assert.ok(Math.abs(trip.liters - 16) < 0.5);
+assert.ok(Math.abs(trip.cost - 960) < 30);
 
 console.log('smoke ok');

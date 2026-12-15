@@ -178,6 +178,7 @@ mgu.run({
     let catIdx = 0;
     let amount = 0;
     let liters = 0;
+    let fuelFull = true; // полный бак vs доливка
     let adjMode = 0; // default +10
     let journalIdx = 0;
     let intervalIdx = 0;
@@ -249,6 +250,59 @@ mgu.run({
     function say(msg) {
       flash = msg;
       flashAt = Date.now();
+    }
+
+    function openAddAmount(cat, isFull) {
+      const cur = curSym();
+      openSheet(Sheets.numpadSheet({
+        title: cat.title + ' — сумма',
+        value: amount || 0,
+        step: 10,
+        min: 0,
+        max: 5000000,
+        unit: 'руб',
+        onDone: function (v) {
+          amount = v;
+          if (!(amount > 0)) { say('Введите сумму'); return; }
+          store.add({
+            category: cat.id,
+            amount: amount,
+            liters: cat.id === 'fuel' && liters > 0 ? liters : null,
+            odometerKm: liveOdo(),
+            note: cat.id === 'fuel'
+              ? (fuelTypeLabel() + (isFull === false ? ' · доливка' : ' · полный'))
+              : '',
+            fullTank: cat.id === 'fuel' ? (isFull !== false) : null,
+          });
+          say('Сохранено: ' + cat.title + ' ' + money(amount, cur));
+          amount = 0;
+          liters = 0;
+          page = 'journal';
+          journalIdx = 0;
+        },
+      }));
+    }
+
+    function openTripCalc() {
+      const eco = store.fuelEconomy();
+      const price = Number(settings.get('fuelPrice')) || eco.avgPrice || 0;
+      if (!(eco.lPer100 > 0)) {
+        say('Нужны 2 заправки с пробегом для расхода');
+        return;
+      }
+      openSheet(Sheets.tripCalcSheet({
+        km: 100,
+        step: 10,
+        lPer100: eco.lPer100,
+        pricePerL: price,
+        unit: curSym() === 'RUB' ? 'руб' : curSym(),
+        onDone: function (r) {
+          if (r && r.liters != null) {
+            say(StoreMod.fmtKm(r.km) + ' км → ' + r.liters.toFixed(1) + ' л'
+              + (r.cost != null ? (', ' + money(Math.round(r.cost), curSym())) : ''));
+          }
+        },
+      }));
     }
 
     function openSheet(sh) {
@@ -710,10 +764,19 @@ mgu.run({
         openSetting(settingsRows()[settingsIdx]);
         return;
       }
-      if (page === 'add' || page === 'draft') {
+      if (page === 'draft') {
+        const d = store.getDraft();
+        if (d) {
+          d.fullTank = d.fullTank === false;
+          store.setDraft(d);
+          say(d.fullTank !== false ? 'Полный бак' : 'Доливка');
+        }
+        return;
+      }
+      if (page === 'add') {
         const list = cats();
         const cat = list[catIdx] || list[0];
-        if (page === 'add' && cat && cat.id === 'fuel' && adjMode >= ADJ_STEPS.length) {
+        if (cat && cat.id === 'fuel' && adjMode >= ADJ_STEPS.length) {
           liters += L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length];
           return;
         }
@@ -730,8 +793,7 @@ mgu.run({
         return;
       }
       if (page === 'summary') {
-        adjMode = (adjMode + 1) % ADJ_STEPS.length;
-        say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
+        openTripCalc();
       }
     }
 
@@ -748,7 +810,11 @@ mgu.run({
         else say('Шаг: +' + L_STEPS[adjMode - ADJ_STEPS.length] + ' л');
         return;
       }
-      if (page === 'add' || page === 'draft' || page === 'summary') {
+      if (page === 'summary') {
+        openTripCalc();
+        return;
+      }
+      if (page === 'add' || page === 'draft') {
         adjMode = (adjMode + 1) % ADJ_STEPS.length;
         say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
         return;
@@ -769,36 +835,22 @@ mgu.run({
         const list = cats();
         const cat = list[catIdx] || list[0];
         if (!cat) { say('Нет категорий'); return; }
-        openSheet(Sheets.numpadSheet({
-          title: cat.title + ' — сумма',
-          value: amount || 0,
-          step: 10,
-          min: 0,
-          max: 5000000,
-          unit: 'руб',
-          onDone: function (v) {
-            amount = v;
-            if (!(amount > 0)) { say('Введите сумму'); return; }
-            const cap = Number(settings.get('tankCapacityL')) || 0;
-            const tlNow = tankLive();
-            const tankNow = tlNow && tlNow.liters != null ? tlNow.liters : null;
-            store.add({
-              category: cat.id,
-              amount: amount,
-              liters: cat.id === 'fuel' && liters > 0 ? liters : null,
-              odometerKm: liveOdo(),
-              note: cat.id === 'fuel' ? fuelTypeLabel() : '',
-              fullTank: cat.id === 'fuel'
-                ? (cap > 0 && tankNow != null ? tankNow >= cap * 0.92 : true)
-                : null,
-            });
-            say('Сохранено: ' + cat.title + ' ' + money(amount, cur));
-            amount = 0;
-            liters = 0;
-            page = 'journal';
-            journalIdx = 0;
-          },
-        }));
+        if (cat.id === 'fuel') {
+          openSheet(Sheets.pickListSheet({
+            title: 'Тип заправки',
+            selectedId: fuelFull ? 'full' : 'partial',
+            items: [
+              { id: 'full', title: 'Полный бак' },
+              { id: 'partial', title: 'Доливка' },
+            ],
+            onPick: function (it) {
+              fuelFull = it.id === 'full';
+              setTimeout(function () { openAddAmount(cat, fuelFull); }, 0);
+            },
+          }));
+        } else {
+          openAddAmount(cat, null);
+        }
         return;
       }
       if (page === 'draft') {
@@ -842,7 +894,7 @@ mgu.run({
         return;
       }
       if (page === 'summary') {
-        page = 'add';
+        openTripCalc();
         return;
       }
       if (page === 'intervals') {
@@ -939,19 +991,37 @@ mgu.run({
         + (rangeTxt ? '    ' + rangeTxt : '')
         + '    ' + fuelTypeLabel(), 80, 400, 24, t.dim || t.text, { font: 'label' });
 
+      // 6-month bars
+      const hist = dash.history || [];
+      let maxH = 1;
+      hist.forEach(function (h) { if (h.total > maxH) maxH = h.total; });
+      const barW = 70;
+      const gap = 18;
+      const baseX = 80;
+      const baseY = 470;
+      const barMaxH = 48;
+      for (let i = 0; i < hist.length; i++) {
+        const h = hist[i];
+        const bh = Math.max(2, Math.round((h.total / maxH) * barMaxH));
+        const x = baseX + i * (barW + gap);
+        cv.fillRect(x, baseY - bh, barW, bh, i === hist.length - 1
+          ? (t.sel || t.accent || '#4A9EFF')
+          : 'rgba(255,255,255,0.25)');
+        cv.text(h.label, x + barW / 2, baseY + 18, 18, t.dim || t.text, { align: 'center', font: 'label' });
+      }
       if (dash.topCats.length) {
         const tops = dash.topCats.map(function (c) {
           return c.title + ' ' + money(Math.round(c.amount), cur);
-        }).join('  ·  ');
-        cv.text('Топ: ' + tops, 80, 440, 22, t.dim || t.text, { font: 'label' });
+        }).join(' · ');
+        cv.text(tops, 900, 455, 20, t.dim || t.text, { font: 'label' });
       }
-
       const due = store.intervals().map(function (iv) {
         return { iv: iv, st: StoreMod.intervalStatus(iv, odo) };
       }).filter(function (x) { return x.st.state === 'due' || x.st.state === 'soon'; });
       if (due.length) {
-        cv.text('Скоро: ' + due[0].iv.title + ' · ' + due[0].st.label, 80, 478, 22, stateColor(t, due[0].st.state), { font: 'label' });
+        cv.text('Скоро: ' + due[0].iv.title, 900, 485, 20, stateColor(t, due[0].st.state), { font: 'label' });
       }
+      cv.text('Изменить / Действие — калькулятор поездки', 800, 512, 18, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawAdd(cv, t) {
@@ -963,12 +1033,13 @@ mgu.run({
       cv.text(cat.title, 800, 180, 56, t.text, { align: 'center', font: 'bold' });
       cv.text(money(amount, cur), 800, 280, 88, t.text, { align: 'center', font: 'num' });
       if (cat.id === 'fuel') {
-        cv.text(fuelTypeLabel() + ' · ' + (liters > 0 ? liters.toFixed(1) : '0') + ' л', 800, 360, 36, t.dim || t.text, { align: 'center', font: 'num' });
+        cv.text(fuelTypeLabel() + ' · ' + (liters > 0 ? liters.toFixed(1) : '0') + ' л · '
+          + (fuelFull ? 'полный бак' : 'доливка'), 800, 360, 32, t.dim || t.text, { align: 'center', font: 'num' });
       }
       const stepHint = (cat.id === 'fuel' && adjMode >= ADJ_STEPS.length)
         ? ('+' + L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length] + ' л')
         : ('+' + ADJ_STEPS[adjMode % ADJ_STEPS.length]);
-      cv.text('Выбор — категория · Изменить — ' + stepHint + ' (2× шаг) · Действие — клавиатура/сохранить', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('Выбор — категория · Изменить — ' + stepHint + ' · Действие — полный/доливка + сумма', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawDraft(cv, t) {
@@ -979,10 +1050,10 @@ mgu.run({
         cv.text('Нет черновика', 800, 280, 40, t.dim || t.text, { align: 'center', font: 'label' });
         return;
       }
-      cv.text('+' + d.liters + ' л', 800, 190, 72, t.text, { align: 'center', font: 'num' });
+      cv.text('+' + d.liters + ' л · ' + (d.fullTank === false ? 'доливка' : 'полный бак'), 800, 190, 56, t.text, { align: 'center', font: 'num' });
       const pay = amount > 0 ? amount : (d.suggestedAmount || 0);
-      cv.text(money(pay, cur), 800, 320, 80, t.text, { align: 'center', font: 'num' });
-      cv.text('Действие — клавиатура суммы и сохранить · Изменить — +шаг', 800, 480, 22, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text(money(pay, cur), 800, 300, 72, t.text, { align: 'center', font: 'num' });
+      cv.text('Изменить — полный/доливка · 2× Изменить — шаг суммы · Действие — сумма', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawJournal(cv, t) {
@@ -1000,7 +1071,12 @@ mgu.run({
         const y = 160 + i * 68;
         if ((start + i) === journalIdx) cv.fillRect(60, y - 36, 1480, 60, 'rgba(255,255,255,0.08)');
         cv.text(e.date, 90, y, 26, t.dim || t.text, { font: 'label' });
-        cv.text(store.categoryTitle(e.category), 280, y, 30, t.text, { font: 'bold' });
+        let title = store.categoryTitle(e.category);
+        if (e.category === 'fuel') {
+          title += e.fullTank === false ? ' · доливка' : ' · полный';
+          if (e.liters) title += ' ' + Number(e.liters).toFixed(0) + 'л';
+        }
+        cv.text(title, 280, y, 28, t.text, { font: 'bold' });
         cv.text(money(e.amount, cur), 1480, y, 30, t.text, { align: 'right', font: 'num' });
       }
       cv.text('Выбор — строка · Действие — удалить', 800, 510, 22, t.dim || t.text, { align: 'center', font: 'label' });
@@ -1087,6 +1163,6 @@ mgu.run({
     }));
 
     if (store.getDraft()) page = 'draft';
-    log.info('car_expenses started v0.5.0 analytics dashboard');
+    log.info('car_expenses started v0.5.1 trip calc + full tank + month bars');
   },
 });
