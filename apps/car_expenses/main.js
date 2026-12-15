@@ -1,13 +1,15 @@
 'use strict';
 /**
  * Car expenses for BMW iDrive 7 / 8 (MGU).
- * Tabs: Сводка | Добавить | Журнал | Интервалы | Работы | (форма работы) | (Заправка)
- * Node 8 only — no optional chaining, object rest, flat, class fields.
+ * Control: header tabs + 4 HMI buttons; edits go through BMW-style sheets
+ * (knob ±step, press OK) — not cryptic on-page Adj modes.
+ * Node 8 only.
  */
 const mgu = require('./kit/mgu');
 const G = require('./kit/gauges');
 const StoreMod = require('./store');
 const FuelMod = require('./fuel');
+const Sheets = require('./sheets');
 
 const PAGES = ['summary', 'add', 'journal', 'intervals', 'works'];
 const PAGE_TITLE = {
@@ -16,15 +18,23 @@ const PAGE_TITLE = {
   journal: 'Журнал',
   intervals: 'Интервалы',
   works: 'Работы',
-  work_edit: 'Работа',
   draft: 'Заправка',
 };
-const ADJ_STEPS = [50, 100, 500, 1000];
+/** Amount steps for quick + on Add (double-tap Adj cycles). Default 1000. */
+const ADJ_STEPS = [100, 500, 1000, 5000];
 const L_STEPS = [1, 5, 10];
-const ODO_STEPS = [1, 10, 100, 1000];
-const KM_PERIOD_STEPS = [0, 5000, 7000, 10000, 15000, 20000, 30000, 40000, 50000, 60000, 80000, 100000];
-const MONTH_PERIOD_STEPS = [0, 6, 12, 18, 24, 36, 48];
-const NAME_CHARS = ' АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЫЭЮЯабвгдежзийклмнопрстуфхцчшщыэюя0123456789-';
+const TITLE_PRESETS = [
+  'Диагностика',
+  'Ремонт подвески',
+  'Ремонт тормозов',
+  'Замена ремня',
+  'Замена АКБ',
+  'Развал-схождение',
+  'Детейлинг',
+  'Полировка',
+  'Антикор',
+  'Прочее',
+];
 const KOMBI = 'de.bmw.infotainment.KombiInterface_2';
 const KOMBI_IF = 'de.bmw.infotainment.KombiIF';
 
@@ -73,6 +83,12 @@ function shiftDate(iso, days) {
   return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
 }
 
+function daysFromToday(iso) {
+  const a = new Date(StoreMod.todayStr());
+  const b = new Date(iso || StoreMod.todayStr());
+  return Math.round((b.getTime() - a.getTime()) / 86400000);
+}
+
 mgu.run({
   async start(ctx) {
     const { ui, settings, log, signals: sig } = ctx;
@@ -92,21 +108,16 @@ mgu.run({
     let catIdx = 0;
     let amount = 0;
     let liters = 0;
-    let adjMode = 0;
+    let adjMode = 2; // default +1000 руб
     let journalIdx = 0;
     let intervalIdx = 0;
-    let intervalField = 'list'; // list | everyKm | everyMonths
     let worksIdx = 0;
-    let workField = 'type'; // type | title | odo | date | amount
-    let workDraft = null;
-    let namePos = 0;
     let cbsList = [];
     let cbsSba = null;
     let tankLive = { liters: null, odo: null, range: null };
     let flash = '';
     let flashAt = 0;
     let tick = 0;
-    let odoStepIdx = 2;
 
     const fuel = new FuelMod.FuelWatch({
       store: store,
@@ -131,58 +142,196 @@ mgu.run({
       flashAt = Date.now();
     }
 
+    function openSheet(sh) {
+      if (!ctx.sheet(sh)) {
+        say('Нужен GPU-рендерер для меню');
+        return false;
+      }
+      return true;
+    }
+
     function pageList() {
       const list = PAGES.slice();
-      if (workDraft) list.push('work_edit');
       if (store.getDraft()) list.push('draft');
       return list;
     }
 
     function cyclePage() {
-      if (page === 'work_edit') {
-        workDraft = null;
-        page = 'works';
-        return;
-      }
       const list = pageList();
       let i = list.indexOf(page);
       if (i < 0) i = 0;
       page = list[(i + 1) % list.length];
     }
 
-    function openNewWork(prefill) {
+    function recentTitles() {
+      const seen = {};
+      const out = [];
+      store.works().forEach(function (w) {
+        if (w.typeId === 'other' && w.title && !seen[w.title]) {
+          seen[w.title] = true;
+          out.push(w.title);
+        }
+      });
+      return out;
+    }
+
+    /* ---- sheets ---- */
+    function kmPeriodSheet(iv) {
+      return Sheets.stepperSheet({
+        title: iv.title + ' — каждые км',
+        value: iv.everyKm || 10000,
+        step: 1000,
+        min: 0,
+        max: 200000,
+        unit: 'км',
+        onDone: function (v) {
+          store.setIntervalPeriod(iv.id, Math.round(v / 1000) * 1000, null);
+          say(v ? ('Каждые ' + StoreMod.fmtKm(v) + ' км') : 'По км выкл');
+        },
+      });
+    }
+
+    function monthPeriodSheet(iv) {
+      return Sheets.stepperSheet({
+        title: iv.title + ' — каждые мес',
+        value: iv.everyMonths || 12,
+        step: 1,
+        min: 0,
+        max: 60,
+        unit: 'мес',
+        onDone: function (v) {
+          store.setIntervalPeriod(iv.id, null, v);
+          say(v ? ('Каждые ' + v + ' мес') : 'По мес выкл');
+        },
+      });
+    }
+
+    function openIntervalMenu(iv) {
+      const odo = liveOdo();
+      const st = StoreMod.intervalStatus(iv, odo);
+      const card = Sheets.withChild(Sheets.intervalCardSheet({
+        interval: iv,
+        status: st,
+        color: st.state === 'due' ? '#E74C3C' : (st.state === 'soon' ? '#F5A623' : undefined),
+        onPeriodKm: function () { card.openChild(kmPeriodSheet(iv)); },
+        onPeriodMonths: function () { card.openChild(monthPeriodSheet(iv)); },
+        onMarkDone: function () {
+          store.resetInterval(iv.id, odo, StoreMod.todayStr());
+          say('Сброшено: ' + iv.title);
+        },
+        onWork: function () {
+          const wt = workTypes.filter(function (x) { return x.intervalId === iv.id; })[0];
+          openWorkMenu({
+            typeId: wt ? wt.id : 'other',
+            title: wt ? wt.title : iv.title,
+            intervalId: iv.id,
+          });
+        },
+      }));
+      openSheet(card);
+    }
+
+    function makeWorkDraft(prefill) {
       const odo = liveOdo();
       const typeId = (prefill && prefill.typeId) || 'oil';
       const wt = StoreMod.workTypeById(typeId) || workTypes[0];
-      workDraft = {
-        id: null,
+      return {
+        id: prefill && prefill.id || null,
         typeId: wt.id,
-        title: wt.id === 'other' ? '' : wt.title,
-        date: StoreMod.todayStr(),
-        odometerKm: odo != null ? Math.round(odo) : 0,
-        amount: 0,
-        intervalId: wt.intervalId || null,
+        title: (prefill && prefill.title) || (wt.id === 'other' ? '' : wt.title),
+        date: (prefill && prefill.date) || StoreMod.todayStr(),
+        odometerKm: prefill && prefill.odometerKm != null
+          ? prefill.odometerKm
+          : (odo != null ? Math.round(odo) : 0),
+        amount: prefill && prefill.amount != null ? prefill.amount : 0,
+        intervalId: (prefill && prefill.intervalId) || wt.intervalId || null,
+        skipExpense: !!(prefill && prefill.id),
       };
-      workField = 'type';
-      namePos = 0;
-      page = 'work_edit';
     }
 
-    function openEditWork(w) {
-      if (!w) return;
-      workDraft = {
-        id: w.id,
-        typeId: w.typeId || 'other',
-        title: w.title || '',
-        date: w.date || StoreMod.todayStr(),
-        odometerKm: w.odometerKm != null ? w.odometerKm : (liveOdo() || 0),
-        amount: Number(w.amount) || 0,
-        intervalId: w.intervalId || null,
-        skipExpense: true,
-      };
-      workField = 'type';
-      namePos = Math.max(0, (workDraft.title || '').length - 1);
-      page = 'work_edit';
+    function openWorkMenu(prefill) {
+      const d = makeWorkDraft(prefill);
+      const card = Sheets.withChild(Sheets.workCardSheet({
+        draft: d,
+        onType: function () {
+          card.openChild(Sheets.pickListSheet({
+            title: 'Тип работы',
+            selectedId: d.typeId,
+            items: workTypes.map(function (wt) { return { id: wt.id, title: wt.title }; }),
+            onPick: function (it) {
+              const wt = StoreMod.workTypeById(it.id);
+              d.typeId = it.id;
+              d.intervalId = (wt && wt.intervalId) || null;
+              if (it.id !== 'other') d.title = wt.title;
+              else if (!d.title) d.title = '';
+            },
+          }));
+        },
+        onOdo: function () {
+          const cur = d.odometerKm || liveOdo() || 0;
+          card.openChild(Sheets.stepperSheet({
+            title: 'Пробег',
+            value: Math.round(cur / 1000) * 1000,
+            step: 1000,
+            min: 0,
+            max: 2000000,
+            unit: 'км',
+            onDone: function (v) { d.odometerKm = v; },
+          }));
+        },
+        onDate: function () {
+          card.openChild(Sheets.stepperSheet({
+            title: 'Дата',
+            value: daysFromToday(d.date),
+            step: 1,
+            min: -3650,
+            max: 365,
+            unit: 'дн',
+            format: function (v) { return shiftDate(StoreMod.todayStr(), v); },
+            onDone: function (v) { d.date = shiftDate(StoreMod.todayStr(), v); },
+          }));
+        },
+        onAmount: function () {
+          card.openChild(Sheets.stepperSheet({
+            title: 'Сумма',
+            value: d.amount || 0,
+            step: 500,
+            min: 0,
+            max: 5000000,
+            unit: 'руб',
+            onDone: function (v) { d.amount = v; },
+          }));
+        },
+        onTitle: function () {
+          const recent = recentTitles();
+          const items = [];
+          recent.forEach(function (t) { items.push({ id: 'r:' + t, title: t }); });
+          TITLE_PRESETS.forEach(function (t) {
+            if (recent.indexOf(t) < 0) items.push({ id: 'p:' + t, title: t });
+          });
+          card.openChild(Sheets.pickListSheet({
+            title: 'Название (Другое)',
+            items: items,
+            onPick: function (it) {
+              d.typeId = 'other';
+              d.title = it.title;
+              d.intervalId = null;
+            },
+          }));
+        },
+        onSave: function () {
+          if (d.typeId === 'other' && !(d.title || '').trim()) {
+            say('Выберите название');
+            return null;
+          }
+          const saved = store.saveWork(d);
+          say('Сохранено: ' + StoreMod.workTitleOf(saved));
+          page = 'works';
+          worksIdx = 0;
+          return 'close';
+        },
+      }));
+      openSheet(card);
     }
 
     /* ---- vehicle signals ---- */
@@ -235,111 +384,47 @@ mgu.run({
       }
     }
 
-    /* ---- actions ---- */
+    /* ---- buttons ---- */
     function doSelect() {
       if (page === 'add') {
         catIdx = (catIdx + 1) % cats.length;
         if (cats[catIdx].id !== 'fuel') liters = 0;
       } else if (page === 'journal') {
         const list = store.entries();
-        if (!list.length) return;
-        journalIdx = (journalIdx + 1) % list.length;
+        if (list.length) journalIdx = (journalIdx + 1) % list.length;
       } else if (page === 'draft') {
         const d = store.getDraft();
         if (d && d.suggestedAmount != null) amount = d.suggestedAmount;
       } else if (page === 'intervals') {
-        if (intervalField === 'list') {
-          const list = store.intervals();
-          if (!list.length) return;
-          intervalIdx = (intervalIdx + 1) % list.length;
-        } else if (intervalField === 'everyKm') intervalField = 'everyMonths';
-        else if (intervalField === 'everyMonths') intervalField = 'list';
-        else intervalField = 'list';
-      } else       if (page === 'works') {
+        const list = store.intervals();
+        if (list.length) intervalIdx = (intervalIdx + 1) % list.length;
+      } else if (page === 'works') {
         const list = store.works();
-        if (!list.length) return;
-        worksIdx = (worksIdx + 1) % list.length;
-      } else if (page === 'work_edit' && workDraft) {
-        const order = workDraft.typeId === 'other'
-          ? ['type', 'title', 'odo', 'date', 'amount']
-          : ['type', 'odo', 'date', 'amount'];
-        let i = order.indexOf(workField);
-        if (i < 0) i = 0;
-        workField = order[(i + 1) % order.length];
-        if (workField === 'title') namePos = Math.max(0, (workDraft.title || '').length - 1);
+        if (list.length) worksIdx = (worksIdx + 1) % list.length;
       }
     }
 
     function doAdj() {
       if (page === 'add' || page === 'draft') {
         if (page === 'add' && cats[catIdx].id === 'fuel' && adjMode >= ADJ_STEPS.length) {
-          const step = L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length];
-          liters += step;
+          liters += L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length];
           return;
         }
         amount += ADJ_STEPS[adjMode % ADJ_STEPS.length];
         return;
       }
       if (page === 'intervals') {
-        const list = store.intervals();
-        const iv = list[intervalIdx];
-        if (!iv) return;
-        if (intervalField === 'everyKm') {
-          let i = KM_PERIOD_STEPS.indexOf(iv.everyKm);
-          if (i < 0) i = 0;
-          i = (i + 1) % KM_PERIOD_STEPS.length;
-          store.setIntervalPeriod(iv.id, KM_PERIOD_STEPS[i], null);
-          say('Интервал: ' + (KM_PERIOD_STEPS[i] ? StoreMod.fmtKm(KM_PERIOD_STEPS[i]) + ' км' : 'выкл по км'));
-        } else if (intervalField === 'everyMonths') {
-          let i = MONTH_PERIOD_STEPS.indexOf(iv.everyMonths);
-          if (i < 0) i = 0;
-          i = (i + 1) % MONTH_PERIOD_STEPS.length;
-          store.setIntervalPeriod(iv.id, null, MONTH_PERIOD_STEPS[i]);
-          say('Интервал: ' + (MONTH_PERIOD_STEPS[i] ? MONTH_PERIOD_STEPS[i] + ' мес' : 'выкл по мес'));
-        } else {
-          // enter period edit
-          intervalField = 'everyKm';
-          say('Правка км · Выбор — поле · Изменить — значение');
-        }
-        return;
-      }
-      if (page === 'work_edit' && workDraft) {
-        if (workField === 'type') {
-          let i = 0;
-          for (; i < workTypes.length; i++) if (workTypes[i].id === workDraft.typeId) break;
-          i = (i + 1) % workTypes.length;
-          const wt = workTypes[i];
-          workDraft.typeId = wt.id;
-          workDraft.intervalId = wt.intervalId || null;
-          if (wt.id !== 'other') workDraft.title = wt.title;
-          else if (!workDraft.title) workDraft.title = '';
-        } else if (workField === 'odo') {
-          const step = ODO_STEPS[odoStepIdx % ODO_STEPS.length];
-          workDraft.odometerKm = Math.max(0, (Number(workDraft.odometerKm) || 0) + step);
-        } else if (workField === 'date') {
-          workDraft.date = shiftDate(workDraft.date, 1);
-        } else if (workField === 'amount') {
-          workDraft.amount = (Number(workDraft.amount) || 0) + ADJ_STEPS[adjMode % ADJ_STEPS.length];
-        } else if (workField === 'title') {
-          let s = workDraft.title || '';
-          if (!s.length) s = ' ';
-          if (namePos >= s.length) namePos = s.length;
-          const ch = s.charAt(namePos) || ' ';
-          let ci = NAME_CHARS.indexOf(ch);
-          if (ci < 0) ci = 0;
-          ci = (ci + 1) % NAME_CHARS.length;
-          workDraft.title = s.slice(0, namePos) + NAME_CHARS.charAt(ci) + s.slice(namePos + 1);
-        }
+        const iv = store.intervals()[intervalIdx];
+        if (iv) openSheet(kmPeriodSheet(iv));
         return;
       }
       if (page === 'works') {
-        openNewWork();
-        say('Новая работа');
+        openWorkMenu(null);
         return;
       }
       if (page === 'summary') {
         adjMode = (adjMode + 1) % ADJ_STEPS.length;
-        say('Шаг суммы: +' + ADJ_STEPS[adjMode] + ' руб');
+        say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
       }
     }
 
@@ -350,42 +435,33 @@ mgu.run({
         else say('Шаг: +' + L_STEPS[adjMode - ADJ_STEPS.length] + ' л');
         return;
       }
-      if (page === 'work_edit' && workDraft) {
-        if (workField === 'odo') {
-          odoStepIdx = (odoStepIdx + 1) % ODO_STEPS.length;
-          say('Шаг пробега: +' + ODO_STEPS[odoStepIdx] + ' км');
-        } else if (workField === 'date') {
-          workDraft.date = shiftDate(workDraft.date, -1);
-          say('Дата −1 день');
-        } else if (workField === 'title') {
-          let s = workDraft.title || '';
-          if (s.length < 24) {
-            s += ' ';
-            workDraft.title = s;
-            namePos = s.length - 1;
-            say('Символ добавлен');
-          }
-        } else if (workField === 'amount') {
-          adjMode = (adjMode + 1) % ADJ_STEPS.length;
-          say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
-        } else {
-          adjMode = (adjMode + 1) % ADJ_STEPS.length;
-        }
+      if (page === 'add' || page === 'draft' || page === 'summary') {
+        adjMode = (adjMode + 1) % ADJ_STEPS.length;
+        say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
         return;
       }
-      if (page === 'intervals' && intervalField === 'list') {
-        intervalField = 'everyKm';
-        say('Правка периода');
-        return;
+      if (page === 'intervals') {
+        const iv = store.intervals()[intervalIdx];
+        if (iv) openSheet(monthPeriodSheet(iv));
       }
-      adjMode = (adjMode + 1) % ADJ_STEPS.length;
-      say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
     }
 
     function doGo() {
       const cur = curSym();
       if (page === 'add') {
-        if (!(amount > 0)) { say('Укажите сумму'); return; }
+        if (!(amount > 0)) {
+          // open stepper instead of cryptic + clicks only
+          openSheet(Sheets.stepperSheet({
+            title: 'Сумма траты',
+            value: amount || 0,
+            step: 500,
+            min: 0,
+            max: 5000000,
+            unit: 'руб',
+            onDone: function (v) { amount = v; say(money(v, cur)); },
+          }));
+          return;
+        }
         const cat = cats[catIdx];
         store.add({
           category: cat.id,
@@ -404,7 +480,18 @@ mgu.run({
         const d = store.getDraft();
         if (!d) { page = 'summary'; return; }
         const pay = amount > 0 ? amount : (d.suggestedAmount || 0);
-        if (!(pay > 0)) { say('Введите сумму или задайте цену руб/л'); return; }
+        if (!(pay > 0)) {
+          openSheet(Sheets.stepperSheet({
+            title: 'Сумма заправки',
+            value: d.suggestedAmount || 0,
+            step: 100,
+            min: 0,
+            max: 500000,
+            unit: 'руб',
+            onDone: function (v) { amount = v; },
+          }));
+          return;
+        }
         store.add({
           category: 'fuel',
           amount: pay,
@@ -434,43 +521,14 @@ mgu.run({
         return;
       }
       if (page === 'intervals') {
-        const list = store.intervals();
-        const iv = list[intervalIdx];
-        if (!iv) return;
-        if (intervalField !== 'list') {
-          intervalField = 'list';
-          say('Готово');
-          return;
-        }
-        const odo = liveOdo();
-        const wt = workTypes.filter(function (x) { return x.intervalId === iv.id; })[0];
-        openNewWork({ typeId: wt ? wt.id : 'other' });
-        if (!wt) {
-          workDraft.typeId = 'other';
-          workDraft.title = iv.title;
-          workDraft.intervalId = iv.id;
-          workField = 'title';
-        }
-        say('Отметить работу и сбросить интервал');
+        const iv = store.intervals()[intervalIdx];
+        if (iv) openIntervalMenu(iv);
         return;
       }
       if (page === 'works') {
         const list = store.works();
-        if (!list.length) { openNewWork(); return; }
-        openEditWork(list[worksIdx]);
-        return;
-      }
-      if (page === 'work_edit' && workDraft) {
-        if (workDraft.typeId === 'other' && !(workDraft.title || '').trim()) {
-          say('Введите название работы');
-          workField = 'title';
-          return;
-        }
-        const saved = store.saveWork(workDraft);
-        say('Работа: ' + StoreMod.workTitleOf(saved));
-        workDraft = null;
-        page = 'works';
-        worksIdx = 0;
+        if (!list.length) openWorkMenu(null);
+        else openWorkMenu(list[worksIdx]);
         return;
       }
     }
@@ -486,13 +544,10 @@ mgu.run({
     ui.onClick('BTN_SELECT', guard('select', doSelect));
     ui.onClick('BTN_ADJ', onAdj);
     ui.onClick('BTN_GO', guard('go', doGo));
-    // Touch / controller on the header tabs (kit display.onTab)
     ctx.onTab(guard('tab', function (i) {
       const list = pageList();
       if (i < 0 || i >= list.length) return;
-      const next = list[i];
-      if (page === 'work_edit' && next !== 'work_edit') workDraft = null;
-      page = next;
+      page = list[i];
     }));
 
     /* ---- draw ---- */
@@ -522,19 +577,11 @@ mgu.run({
       cv.text('руб/км  ' + (sum.perKm != null ? sum.perKm.toFixed(2) : '—'), 120, 375, 30, t.text, { font: 'label' });
       cv.text('Пробег  ' + (odo != null ? StoreMod.fmtKm(odo) + ' км' : '—')
         + '    Бак  ' + (tank != null ? Math.round(tank) + ' л' : '—'), 120, 420, 26, t.dim || t.text, { font: 'label' });
-
       const due = store.intervals().map(function (iv) {
         return { iv: iv, st: StoreMod.intervalStatus(iv, odo) };
-      }).filter(function (x) { return x.st.state === 'due' || x.st.state === 'soon'; })
-        .sort(function (a, b) { return (a.st.state === 'due' ? 0 : 1) - (b.st.state === 'due' ? 0 : 1); });
+      }).filter(function (x) { return x.st.state === 'due' || x.st.state === 'soon'; });
       if (due.length) {
-        const d0 = due[0];
-        cv.text('Скоро: ' + d0.iv.title + ' · ' + d0.st.label, 120, 475, 24, stateColor(t, d0.st.state), { font: 'label' });
-      } else if (cbsSba && cbsSba.text) {
-        cv.text('CBS: ' + cbsSba.text, 120, 475, 24, stateColor(t, cbsSba.state), { font: 'label' });
-      }
-      if (store.getDraft()) {
-        cv.text('Есть незакрытая заправка', 800, 510, 22, t.warn || t.text, { align: 'center', font: 'label' });
+        cv.text('Скоро: ' + due[0].iv.title + ' · ' + due[0].st.label, 120, 475, 24, stateColor(t, due[0].st.state), { font: 'label' });
       }
     }
 
@@ -548,11 +595,9 @@ mgu.run({
         cv.text((liters > 0 ? liters.toFixed(1) : '0') + ' л', 800, 360, 40, t.dim || t.text, { align: 'center', font: 'num' });
       }
       const stepHint = (cat.id === 'fuel' && adjMode >= ADJ_STEPS.length)
-        ? ('Изменить: +' + L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length] + ' л')
-        : ('Изменить: +' + ADJ_STEPS[adjMode % ADJ_STEPS.length] + ' руб');
-      cv.text('Выбор — категория · ' + stepHint + ' · Действие — сохранить', 800, 480, 22, t.dim || t.text, { align: 'center', font: 'label' });
-      const odo = liveOdo();
-      if (odo != null) cv.text('Пробег подставится: ' + StoreMod.fmtKm(odo) + ' км', 800, 515, 22, t.dim || t.text, { align: 'center', font: 'label' });
+        ? ('+' + L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length] + ' л')
+        : ('+' + ADJ_STEPS[adjMode % ADJ_STEPS.length] + ' руб');
+      cv.text('Выбор — категория · Изменить — ' + stepHint + ' (2× шаг) · Действие — сумма/сохранить', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawDraft(cv, t) {
@@ -564,12 +609,9 @@ mgu.run({
         return;
       }
       cv.text('+' + d.liters + ' л', 800, 190, 72, t.text, { align: 'center', font: 'num' });
-      cv.text('Бак ' + d.tankBefore + ' → ' + d.tankAfter + ' л'
-        + (d.odometerKm != null ? ' · ' + StoreMod.fmtKm(d.odometerKm) + ' км' : ''), 800, 260, 28, t.dim || t.text, { align: 'center', font: 'label' });
       const pay = amount > 0 ? amount : (d.suggestedAmount || 0);
-      cv.text(money(pay, cur), 800, 360, 80, t.text, { align: 'center', font: 'num' });
-      cv.text(amount > 0 ? 'сумма вручную' : (d.suggestedAmount ? 'по цене руб/л из настроек' : 'задайте сумму кнопкой Изменить'), 800, 420, 24, t.dim || t.text, { align: 'center', font: 'label' });
-      cv.text('Выбор — подставить цену · Изменить — +руб · Действие — сохранить', 800, 490, 22, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text(money(pay, cur), 800, 320, 80, t.text, { align: 'center', font: 'num' });
+      cv.text('Действие — сохранить или открыть сумму шайбой', 800, 480, 22, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawJournal(cv, t) {
@@ -577,7 +619,7 @@ mgu.run({
       const cur = curSym();
       header(cv, t, 'Журнал · ' + list.length);
       if (!list.length) {
-        cv.text('Пока пусто — добавьте трату', 800, 280, 36, t.dim || t.text, { align: 'center', font: 'label' });
+        cv.text('Пока пусто', 800, 280, 36, t.dim || t.text, { align: 'center', font: 'label' });
         return;
       }
       const start = Math.max(0, Math.min(journalIdx - 2, list.length - 5));
@@ -585,14 +627,9 @@ mgu.run({
         const e = list[start + i];
         if (!e) break;
         const y = 160 + i * 68;
-        const sel = (start + i) === journalIdx;
-        if (sel) cv.fillRect(60, y - 36, 1480, 60, 'rgba(255,255,255,0.08)');
+        if ((start + i) === journalIdx) cv.fillRect(60, y - 36, 1480, 60, 'rgba(255,255,255,0.08)');
         cv.text(e.date, 90, y, 26, t.dim || t.text, { font: 'label' });
         cv.text(StoreMod.categoryTitle(e.category), 280, y, 30, t.text, { font: 'bold' });
-        let extra = '';
-        if (e.liters) extra += e.liters + ' л  ';
-        if (e.odometerKm != null) extra += StoreMod.fmtKm(e.odometerKm) + ' км';
-        cv.text(extra, 560, y, 24, t.dim || t.text, { font: 'label' });
         cv.text(money(e.amount, cur), 1480, y, 30, t.text, { align: 'right', font: 'num' });
       }
       cv.text('Выбор — строка · Действие — удалить', 800, 510, 22, t.dim || t.text, { align: 'center', font: 'label' });
@@ -603,36 +640,19 @@ mgu.run({
       const list = store.intervals();
       header(cv, t, 'Свои интервалы');
       watchCbs(true);
-      if (!list.length) {
-        cv.text('Нет интервалов', 800, 280, 36, t.dim || t.text, { align: 'center', font: 'label' });
-        return;
-      }
+      if (!list.length) return;
       if (intervalIdx >= list.length) intervalIdx = 0;
       const start = Math.max(0, Math.min(intervalIdx - 1, list.length - 4));
       for (let i = 0; i < 4; i++) {
         const iv = list[start + i];
         if (!iv) break;
         const y = 150 + i * 78;
-        const sel = (start + i) === intervalIdx;
         const st = StoreMod.intervalStatus(iv, odo);
-        if (sel) cv.fillRect(50, y - 30, 1500, 70, 'rgba(255,255,255,0.08)');
+        if ((start + i) === intervalIdx) cv.fillRect(50, y - 30, 1500, 70, 'rgba(255,255,255,0.08)');
         cv.text(iv.title, 80, y, 28, stateColor(t, st.state), { font: 'bold' });
-        let period = '';
-        if (intervalField !== 'list' && sel) {
-          if (intervalField === 'everyKm') period = 'км: ' + (iv.everyKm ? StoreMod.fmtKm(iv.everyKm) : 'выкл');
-          else period = 'мес: ' + (iv.everyMonths ? iv.everyMonths : 'выкл');
-        } else {
-          period = st.label;
-        }
-        cv.text(period, 80, y + 32, 22, t.dim || t.text, { font: 'label' });
-        if (iv.lastDoneDate || iv.lastDoneKm != null) {
-          cv.text('было: ' + (iv.lastDoneDate || '') + (iv.lastDoneKm != null ? ' · ' + StoreMod.fmtKm(iv.lastDoneKm) + ' км' : ''), 900, y, 22, t.dim || t.text, { font: 'label' });
-        }
+        cv.text(st.label, 80, y + 32, 22, t.dim || t.text, { font: 'label' });
       }
-      if (cbsList.length || (settings.get('demo') !== 'off' && !cbsList.length)) {
-        cv.text(cbsSba && cbsSba.text ? ('CBS: ' + cbsSba.text) : 'CBS с приборки — только чтение', 80, 480, 20, t.dim || t.text, { font: 'label' });
-      }
-      cv.text('Выбор — строка/поле · Изменить — период · Действие — работа и сброс', 800, 512, 20, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('Выбор — строка · Изменить — период км · Действие — меню (период / сброс / работа)', 800, 512, 18, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawWorks(cv, t) {
@@ -640,8 +660,8 @@ mgu.run({
       const cur = curSym();
       header(cv, t, 'Журнал работ · ' + list.length);
       if (!list.length) {
-        cv.text('Пока нет работ', 800, 240, 40, t.dim || t.text, { align: 'center', font: 'label' });
-        cv.text('Действие — добавить первую', 800, 300, 26, t.dim || t.text, { align: 'center', font: 'label' });
+        cv.text('Пока нет работ', 800, 260, 40, t.dim || t.text, { align: 'center', font: 'label' });
+        cv.text('Изменить или Действие — добавить', 800, 320, 26, t.dim || t.text, { align: 'center', font: 'label' });
         return;
       }
       if (worksIdx >= list.length) worksIdx = 0;
@@ -650,48 +670,13 @@ mgu.run({
         const w = list[start + i];
         if (!w) break;
         const y = 155 + i * 78;
-        const sel = (start + i) === worksIdx;
-        if (sel) cv.fillRect(50, y - 30, 1500, 70, 'rgba(255,255,255,0.08)');
+        if ((start + i) === worksIdx) cv.fillRect(50, y - 30, 1500, 70, 'rgba(255,255,255,0.08)');
         cv.text(w.date, 80, y, 24, t.dim || t.text, { font: 'label' });
         cv.text(StoreMod.workTitleOf(w), 280, y, 28, t.text, { font: 'bold' });
         cv.text(w.odometerKm != null ? StoreMod.fmtKm(w.odometerKm) + ' км' : '', 280, y + 32, 22, t.dim || t.text, { font: 'label' });
         if (w.amount > 0) cv.text(money(w.amount, cur), 1480, y, 28, t.text, { align: 'right', font: 'num' });
       }
-      cv.text('Выбор — строка · Изменить — новая · Действие — править', 800, 512, 20, t.dim || t.text, { align: 'center', font: 'label' });
-    }
-
-    function fieldMark(name) {
-      return workField === name ? '> ' : '  ';
-    }
-
-    function drawWorkEdit(cv, t) {
-      const d = workDraft;
-      const cur = curSym();
-      header(cv, t, d && d.id ? 'Правка работы' : 'Новая работа');
-      if (!d) {
-        cv.text('Нет черновика', 800, 280, 36, t.dim || t.text, { align: 'center', font: 'label' });
-        return;
-      }
-      const wt = StoreMod.workTypeById(d.typeId);
-      cv.text(fieldMark('type') + 'Тип: ' + (wt ? wt.title : d.typeId), 100, 160, 30, workField === 'type' ? t.text : (t.dim || t.text), { font: 'bold' });
-      if (d.typeId === 'other') {
-        const title = d.title || '';
-        let shown = title;
-        if (workField === 'title' && title.length) {
-          const left = title.slice(0, namePos);
-          const mid = title.charAt(namePos) || ' ';
-          const right = title.slice(namePos + 1);
-          shown = left + '[' + mid + ']' + right;
-        }
-        cv.text(fieldMark('title') + 'Название: ' + (shown || '(пусто)'), 100, 215, 28, workField === 'title' ? t.text : (t.dim || t.text), { font: 'label' });
-      }
-      cv.text(fieldMark('odo') + 'Пробег: ' + StoreMod.fmtKm(d.odometerKm) + ' км', 100, d.typeId === 'other' ? 270 : 230, 28, workField === 'odo' ? t.text : (t.dim || t.text), { font: 'label' });
-      cv.text(fieldMark('date') + 'Дата: ' + d.date, 100, d.typeId === 'other' ? 325 : 285, 28, workField === 'date' ? t.text : (t.dim || t.text), { font: 'label' });
-      cv.text(fieldMark('amount') + 'Сумма: ' + money(d.amount, cur), 100, d.typeId === 'other' ? 380 : 340, 28, workField === 'amount' ? t.text : (t.dim || t.text), { font: 'label' });
-      if (d.intervalId) {
-        cv.text('Сбросит интервал: ' + d.intervalId, 100, 440, 22, t.dim || t.text, { font: 'label' });
-      }
-      cv.text('Выбор — поле · Изменить — значение (2× шаг/символ) · Действие — сохранить · Вкладка — отмена', 800, 505, 18, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('Выбор — строка · Изменить — новая · Действие — открыть меню правки', 800, 512, 18, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     ctx.loop('MAIN', 8, guard('draw', async function () {
@@ -709,12 +694,11 @@ mgu.run({
       else if (page === 'journal') drawJournal(cv, t);
       else if (page === 'intervals') drawIntervals(cv, t);
       else if (page === 'works') drawWorks(cv, t);
-      else if (page === 'work_edit') drawWorkEdit(cv, t);
       else drawSummary(cv, t);
       await ui.image('MAIN_GFX', cv);
     }));
 
     if (store.getDraft()) page = 'draft';
-    log.info('car_expenses started, entries=' + store.entries().length + ' works=' + store.works().length);
+    log.info('car_expenses started v0.3 sheets UI');
   },
 });
