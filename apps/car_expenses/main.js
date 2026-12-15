@@ -90,7 +90,69 @@ function daysFromToday(iso) {
   return Math.round((b.getTime() - a.getTime()) / 86400000);
 }
 
+/**
+ * Background (autostart): watch the tank even when the screen is closed.
+ * Opening the UI on fill needs RHMI screens — tried from start() via ui.open.
+ */
+function createFuelBackground(opts) {
+  const store = new StoreMod.Store(opts.dataDir, opts.log);
+  let uiHook = null;
+  const fuel = new FuelMod.FuelWatch({
+    store: store,
+    settingsGet: opts.settingsGet,
+    log: opts.log,
+    onDraft: function (draft) {
+      opts.log.info('refuel draft ready (+' + (draft && draft.liters) + ' L)');
+      if (uiHook) {
+        try { uiHook(draft); } catch (e) { opts.log.warn('onDraft ui: ' + (e && e.message || e)); }
+      }
+    },
+  });
+  let tankLive = { liters: null, odo: null, range: null };
+  let watching = false;
+
+  function watchTank(sig) {
+    if (watching || !sig) return;
+    watching = true;
+    const KOMBI_IF = 'de.bmw.infotainment.KombiIF';
+    sig.watch(KOMBI_IF, '1', {
+      statusRangeTankStatus: function (v) {
+        try {
+          const d = FuelMod.decodeTank(v);
+          if (d.liters != null || d.odo != null) tankLive = d;
+          fuel.ingest(v);
+        } catch (e) {
+          opts.log.warn('tank: ' + (e && e.message || e));
+        }
+      },
+    }, opts.log).then(function (r) {
+      if (r && r.error) opts.log.warn('KombiIF bg: ' + r.error);
+      else opts.log.info('KombiIF background watch on');
+    }).catch(function (e) { opts.log.warn('KombiIF bg watch: ' + e); });
+  }
+
+  return {
+    store: store,
+    fuel: fuel,
+    getTankLive: function () { return tankLive; },
+    setTankLive: function (d) { tankLive = d; },
+    setUiHook: function (fn) { uiHook = fn; },
+    watchTank: watchTank,
+  };
+}
+
 mgu.run({
+  async background(bg) {
+    const shared = createFuelBackground({
+      dataDir: bg.dataDir,
+      log: bg.log,
+      settingsGet: function (k) { return bg.settings.get(k); },
+    });
+    shared.watchTank(bg.signals);
+    bg.log.info('car_expenses background: tank watch (autostart)');
+    return shared;
+  },
+
   async start(ctx) {
     const { ui, settings, log, signals: sig } = ctx;
     const guard = function (name, fn) {
@@ -102,7 +164,15 @@ mgu.run({
       };
     };
 
-    const store = new StoreMod.Store(ctx.dataDir, log);
+    const shared = ctx.background || createFuelBackground({
+      dataDir: ctx.dataDir,
+      log: log,
+      settingsGet: function (k) { return settings.get(k); },
+    });
+    if (!ctx.background) shared.watchTank(sig);
+
+    const store = shared.store;
+    const fuel = shared.fuel;
     const workTypes = StoreMod.WORK_TYPES;
     let page = 'summary';
     let catIdx = 0;
@@ -123,27 +193,55 @@ mgu.run({
     }
     let cbsList = [];
     let cbsSba = null;
-    let tankLive = { liters: null, odo: null, range: null };
     let flash = '';
     let flashAt = 0;
     let tick = 0;
 
-    const fuel = new FuelMod.FuelWatch({
-      store: store,
-      settingsGet: function (k) { return settings.get(k); },
-      log: log,
-      onDraft: guard('onDraft', function () {
-        page = 'draft';
-        flash = 'Обнаружена заправка';
-        flashAt = Date.now();
-      }),
-    });
+    function tankLive() { return shared.getTankLive(); }
+
+    /** Bring MAIN to front when a fill is detected (best-effort; needs RHMI). */
+    function tryOpenOnRefuel() {
+      if (settings.get('openOnRefuel') === 'off') return;
+      if (ui.isVisible('MAIN')) return;
+      log.info('openOnRefuel: opening MAIN');
+      Promise.resolve(ui.open('MAIN')).then(function () {
+        log.info('openOnRefuel: MAIN open requested');
+      }).catch(function (e) {
+        log.warn('openOnRefuel failed: ' + (e && e.message || e));
+      });
+      // Prefer entry-point open when mapped (more reliable on some HUs)
+      try {
+        const rhmi = ctx.app && ctx.app.rhmiApplication;
+        if (!rhmi || !rhmi.openEntryState) return;
+        const fs = require('fs');
+        const path = require('path');
+        const descPath = path.join(__dirname, 'rhmiData', 'application.json');
+        if (!fs.existsSync(descPath)) return;
+        const appDesc = JSON.parse(fs.readFileSync(descPath, 'utf8'));
+        const eps = (appDesc.application && appDesc.application.entryPoints) || [];
+        if (eps[0] && eps[0].uuid) {
+          Promise.resolve(rhmi.openEntryState(eps[0].uuid)).catch(function (e) {
+            log.warn('openEntryState: ' + (e && e.message || e));
+          });
+        }
+      } catch (e) {
+        log.warn('openEntry: ' + (e && e.message || e));
+      }
+    }
+
+    shared.setUiHook(guard('onDraft', function () {
+      page = 'draft';
+      flash = 'Обнаружена заправка';
+      flashAt = Date.now();
+      tryOpenOnRefuel();
+    }));
 
     const curSym = function () { return settings.get('currency') || 'RUB'; };
     const fuelTypeId = function () { return settings.get('fuelType') || 'ai95'; };
     const fuelTypeLabel = function () { return StoreMod.fuelTypeTitle(fuelTypeId()); };
     const liveOdo = function () {
-      if (tankLive.odo != null) return tankLive.odo;
+      const tl = tankLive();
+      if (tl && tl.odo != null) return tl.odo;
       const t = fuel.current();
       return t && t.odo != null ? t.odo : null;
     };
@@ -359,8 +457,28 @@ mgu.run({
         { id: 'fillThresholdL', title: 'Порог заправки', value: thr + ' л' },
         { id: 'tankCapacityL', title: 'Объём бака', value: tank ? (tank + ' л') : '—' },
         { id: 'categories', title: 'Категории трат', value: cats().length + ' шт' },
+        {
+          id: 'openOnRefuel',
+          title: 'Открывать при заправке',
+          value: settings.get('openOnRefuel') === 'off' ? 'нет' : 'да',
+        },
         { id: 'demo', title: 'Демо-данные', value: demo === 'on' ? 'вкл' : (demo === 'off' ? 'выкл' : 'авто') },
       ];
+    }
+
+    function openOnRefuelSetting() {
+      openSheet(Sheets.pickListSheet({
+        title: 'Открывать при заправке',
+        selectedId: settings.get('openOnRefuel') === 'off' ? 'off' : 'on',
+        items: [
+          { id: 'on', title: 'Да — вывести экран' },
+          { id: 'off', title: 'Нет — только черновик' },
+        ],
+        onPick: function (it) {
+          setPref('openOnRefuel', it.id);
+          say(it.id === 'on' ? 'Откроем экран при заправке' : 'Только черновик');
+        },
+      }));
     }
 
     function openCurrency() {
@@ -518,21 +636,11 @@ mgu.run({
       else if (row.id === 'fillThresholdL') openFillThreshold();
       else if (row.id === 'tankCapacityL') openTankCapacity();
       else if (row.id === 'categories') openCategoriesMenu();
+      else if (row.id === 'openOnRefuel') openOnRefuelSetting();
       else if (row.id === 'demo') openDemo();
     }
 
-    /* ---- vehicle signals ---- */
-    sig.watch(KOMBI_IF, '1', {
-      statusRangeTankStatus: guard('tank', function (v) {
-        const d = FuelMod.decodeTank(v);
-        if (d.liters != null || d.odo != null) tankLive = d;
-        fuel.ingest(v);
-      }),
-    }, log).then(function (r) {
-      if (r && r.error) log.warn('KombiIF: ' + r.error);
-      else log.info('KombiIF subscribed');
-    }).catch(function (e) { log.warn('KombiIF watch: ' + e); });
-
+    /* ---- vehicle signals (tank watch is in background / shared) ---- */
     let kombiSub = null;
     function watchCbs(on) {
       if (on && !kombiSub) {
@@ -779,7 +887,8 @@ mgu.run({
       const sum = store.monthSummary(new Date());
       const cur = curSym();
       const odo = liveOdo();
-      const tank = tankLive.liters != null ? tankLive.liters : fuel.current().liters;
+      const tl = tankLive();
+      const tank = tl && tl.liters != null ? tl.liters : fuel.current().liters;
       const cap = Number(settings.get('tankCapacityL')) || 0;
       header(cv, t, 'Этот месяц');
       cv.text(money(sum.total, cur), 800, 200, 88, t.text, { align: 'center', font: 'num' });
@@ -933,6 +1042,6 @@ mgu.run({
     }));
 
     if (store.getDraft()) page = 'draft';
-    log.info('car_expenses started v0.4 settings + categories');
+    log.info('car_expenses started v0.4.1 openOnRefuel + background tank');
   },
 });
