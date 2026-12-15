@@ -25,9 +25,10 @@ const KOMBI_IF = 'de.bmw.infotainment.KombiIF';
 function money(n, cur) {
   const v = Math.round(Number(n) || 0);
   const s = String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-  if (cur === 'EUR') return s + ' €';
-  if (cur === 'USD') return s + ' $';
-  return s + ' ₽';
+  // kit fonts have no ₽ glyph — use "руб" so preview and car render cleanly
+  if (cur === 'EUR') return s + ' EUR';
+  if (cur === 'USD') return s + ' USD';
+  return s + ' руб';
 }
 
 function colourCbs(c) {
@@ -198,7 +199,7 @@ mgu.run({
         amount += step;
       } else if (page === 'summary') {
         adjMode = (adjMode + 1) % ADJ_STEPS.length;
-        say('Шаг суммы: +' + ADJ_STEPS[adjMode] + ' ₽');
+        say('Шаг суммы: +' + ADJ_STEPS[adjMode] + ' руб');
       }
     }
 
@@ -206,11 +207,11 @@ mgu.run({
       // cycle adjust step / switch to litres steps on fuel
       if (page === 'add' && cats[catIdx].id === 'fuel') {
         adjMode = (adjMode + 1) % (ADJ_STEPS.length + L_STEPS.length);
-        if (adjMode < ADJ_STEPS.length) say('Шаг: +' + ADJ_STEPS[adjMode] + ' ₽');
+        if (adjMode < ADJ_STEPS.length) say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
         else say('Шаг: +' + L_STEPS[adjMode - ADJ_STEPS.length] + ' л');
       } else {
         adjMode = (adjMode + 1) % ADJ_STEPS.length;
-        say('Шаг: +' + ADJ_STEPS[adjMode] + ' ₽');
+        say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
       }
     }
 
@@ -237,7 +238,7 @@ mgu.run({
         const d = store.getDraft();
         if (!d) { page = 'summary'; return; }
         const pay = amount > 0 ? amount : (d.suggestedAmount || 0);
-        if (!(pay > 0)) { say('Введите сумму или задайте цену ₽/л'); return; }
+        if (!(pay > 0)) { say('Введите сумму или задайте цену руб/л'); return; }
         store.add({
           category: 'fuel',
           amount: pay,
@@ -309,7 +310,7 @@ mgu.run({
       cv.text(money(sum.total, cur), 800, 220, 96, t.text, { align: 'center', font: 'num' });
       cv.text('всего · ' + sum.count + ' записей', 800, 280, 28, t.dim || t.text, { align: 'center', font: 'label' });
       cv.text('Топливо  ' + money(sum.fuel, cur) + (sum.liters ? '  /  ' + sum.liters.toFixed(1) + ' л' : ''), 120, 360, 32, t.text, { font: 'label' });
-      cv.text('₽/км  ' + (sum.perKm != null ? sum.perKm.toFixed(2) : '—'), 120, 410, 32, t.text, { font: 'label' });
+      cv.text('руб/км  ' + (sum.perKm != null ? sum.perKm.toFixed(2) : '—'), 120, 410, 32, t.text, { font: 'label' });
       cv.text('Пробег  ' + (odo != null ? String(Math.round(odo)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' км' : '—')
         + '    Бак  ' + (tank != null ? Math.round(tank) + ' л' : '—'), 120, 460, 28, t.dim || t.text, { font: 'label' });
       if (cbsSba && cbsSba.text) {
@@ -335,7 +336,7 @@ mgu.run({
       }
       const stepHint = (cat.id === 'fuel' && adjMode >= ADJ_STEPS.length)
         ? ('Изменить: +' + L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length] + ' л')
-        : ('Изменить: +' + ADJ_STEPS[adjMode % ADJ_STEPS.length] + ' ₽');
+        : ('Изменить: +' + ADJ_STEPS[adjMode % ADJ_STEPS.length] + ' руб');
       cv.text('Выбор — категория · ' + stepHint + ' · Действие — сохранить', 800, 480, 22, t.dim || t.text, { align: 'center', font: 'label' });
       const odo = tankLive.odo;
       if (odo != null) cv.text('Пробег подставится: ' + Math.round(odo) + ' км', 800, 515, 22, t.dim || t.text, { align: 'center', font: 'label' });
@@ -354,8 +355,8 @@ mgu.run({
         + (d.odometerKm != null ? ' · ' + Math.round(d.odometerKm) + ' км' : ''), 800, 260, 28, t.dim || t.text, { align: 'center', font: 'label' });
       const pay = amount > 0 ? amount : (d.suggestedAmount || 0);
       cv.text(money(pay, cur), 800, 360, 80, t.text, { align: 'center', font: 'num' });
-      cv.text(amount > 0 ? 'сумма вручную' : (d.suggestedAmount ? 'по цене ₽/л из настроек' : 'задайте сумму кнопкой Изменить'), 800, 420, 24, t.dim || t.text, { align: 'center', font: 'label' });
-      cv.text('Выбор — подставить цену · Изменить — +₽ · Действие — сохранить', 800, 490, 22, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text(amount > 0 ? 'сумма вручную' : (d.suggestedAmount ? 'по цене руб/л из настроек' : 'задайте сумму кнопкой Изменить'), 800, 420, 24, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('Выбор — подставить цену · Изменить — +руб · Действие — сохранить', 800, 490, 22, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     function drawJournal(cv, t) {
@@ -396,7 +397,7 @@ mgu.run({
         if (settings.get('demo') === 'on' || settings.get('demo') === 'auto') {
           const demo = [
             { name: 'Моторное масло', way: '4 200 км', date: '12.08.2027', state: 'ok' },
-            { name: 'Тормозные колодки ahead', way: '1 100 км', date: '', state: 'soon' },
+            { name: 'Тормозные колодки передние', way: '1 100 км', date: '', state: 'soon' },
             { name: 'Тормозная жидкость', way: '', date: '03.2026', state: 'due' },
           ];
           demo.forEach(function (it, i) {

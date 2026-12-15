@@ -1,5 +1,7 @@
 oap-sdk/
 dist/
+preview/
+preview-rich/
 _upstream/
 apps/car_expenses/kit
 *.log
