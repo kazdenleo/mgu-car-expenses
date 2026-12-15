@@ -486,6 +486,14 @@ mgu.run({
     ui.onClick('BTN_SELECT', guard('select', doSelect));
     ui.onClick('BTN_ADJ', onAdj);
     ui.onClick('BTN_GO', guard('go', doGo));
+    // Touch / controller on the header tabs (kit display.onTab)
+    ctx.onTab(guard('tab', function (i) {
+      const list = pageList();
+      if (i < 0 || i >= list.length) return;
+      const next = list[i];
+      if (page === 'work_edit' && next !== 'work_edit') workDraft = null;
+      page = next;
+    }));
 
     /* ---- draw ---- */
     function header(cv, t, title) {
