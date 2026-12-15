@@ -12,7 +12,7 @@
       "description": "Что интересного рядом: факты и вопросы по GPS. Локально мало; остальное из сети."
     }
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "vendor": "custom",
   "loggingId": "OANB",
   "iconGlyph": "pin",
@@ -52,6 +52,7 @@
     {"key": "mode", "label": "Режим карточек", "type": "choice", "default": "mix", "options": [["mix", "Факты + вопросы"], ["facts", "Только факты"], ["quiz", "Только вопросы"]]},
     {"key": "radiusKm", "label": "Радиус поиска", "type": "number", "unit": "км", "default": 8, "steps": [3, 5, 8, 12, 20]},
     {"key": "online", "label": "Интернет (Википедия)", "type": "choice", "default": "on", "options": [["on", "Да"], ["off", "Только локально"]]},
+    {"key": "speech", "label": "Озвучка (эксперимент)", "type": "choice", "default": "tap", "options": [["off", "Выкл"], ["tap", "По кнопке"], ["auto", "Авто"]]},
     {"key": "parkedOnly", "label": "Только на стоянке", "type": "bool", "default": false},
     {"key": "demo", "label": "Demo GPS", "type": "choice", "default": "auto", "options": [["auto", "Auto"], ["on", "Москва"], ["spb", "Санкт-Петербург"], ["off", "Выкл"]]},
     {"key": "theme", "label": "Colour theme", "type": "choice", "default": "m_tricolour", "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]]},

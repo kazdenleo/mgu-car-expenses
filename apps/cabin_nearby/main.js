@@ -8,6 +8,7 @@ const G = require('./kit/gauges');
 const Parked = require('./kit/parked');
 const { Position } = require('./position');
 const { Feed } = require('./feed');
+const { Speech } = require('./speech');
 
 const PAGES = ['now', 'card', 'settings'];
 const PAGE_TITLE = { now: 'Сейчас', card: 'Карточка', settings: 'Настройки' };
@@ -15,6 +16,7 @@ const SET_ROWS = [
   { key: 'mode', title: 'Режим' },
   { key: 'radiusKm', title: 'Радиус, км' },
   { key: 'online', title: 'Интернет' },
+  { key: 'speech', title: 'Озвучка (эксперимент)' },
   { key: 'parkedOnly', title: 'Только стоянка' },
   { key: 'demo', title: 'Demo GPS' },
 ];
@@ -68,8 +70,9 @@ mgu.run({
     pos.on('fix', maybe);
     maybe();
     setInterval(maybe, 45000);
+    const speech = new Speech({ log: bg.log, dataDir: bg.dataDir, lang: 'ru' });
     bg.log.info('cabin_nearby background');
-    return { pos: pos, feed: feed };
+    return { pos: pos, feed: feed, speech: speech };
   },
 
   async start(ctx) {
@@ -87,11 +90,13 @@ mgu.run({
       const pos = new Position({ signals: sig, settings: settings, log: log });
       await pos.start();
       const feed = new Feed({ settings: settings, log: log, dataDir: ctx.dataDir || null });
-      shared = { pos: pos, feed: feed };
+      const speech = new Speech({ log: log, dataDir: ctx.dataDir || null, lang: 'ru' });
+      shared = { pos: pos, feed: feed, speech: speech };
       feed.refresh(pos.fix()).catch(function () {});
     }
     const pos = shared.pos;
     const feed = shared.feed;
+    const speech = shared.speech || new Speech({ log: log, dataDir: ctx.dataDir || null, lang: 'ru' });
     const parked = Parked.watch(ctx, log);
 
     let page = 'now';
@@ -101,6 +106,7 @@ mgu.run({
     let flashAt = 0;
     let answered = null;
     let score = { ok: 0, bad: 0 };
+    let lastSpokenIdx = -1;
 
     function say(msg) { flash = msg; flashAt = Date.now(); }
 
@@ -117,12 +123,40 @@ mgu.run({
       return settings.get('parkedOnly') === true && parked.moving();
     }
 
+    function speechMode() {
+      const v = settings.get('speech');
+      if (v === 'tap' || v === 'auto') return v;
+      return 'off';
+    }
+
+    function speakCurrent(why) {
+      const mode = speechMode();
+      if (mode === 'off') { say('Озвучка выкл'); return; }
+      const c = curCard();
+      if (!c) { say('Нет карточки'); return; }
+      say(why || 'Озвучка…');
+      speech.speakCard(c).then(function (r) {
+        if (r && r.ok) say('Говорит (' + (r.player || '?') + ')');
+        else say((r && r.error) || 'Озвучка не удалась');
+      });
+    }
+
+    function maybeAutoSpeak() {
+      if (speechMode() !== 'auto') return;
+      if (page !== 'card') return;
+      if (blocked()) return;
+      if (cardIdx === lastSpokenIdx) return;
+      lastSpokenIdx = cardIdx;
+      speakCurrent('Автоозвучка…');
+    }
+
     function nextCard() {
       const list = cards();
       if (!list.length) return;
       cardIdx = (cardIdx + 1) % list.length;
       answered = null;
       page = 'card';
+      maybeAutoSpeak();
     }
 
     function cyclePage() {
@@ -162,6 +196,10 @@ mgu.run({
           setPref(settings, log, 'radiusKm', steps[(i + 1) % steps.length]);
         } else if (row.key === 'online') {
           setPref(settings, log, 'online', settings.get('online') === 'off' ? 'on' : 'off');
+        } else if (row.key === 'speech') {
+          const order = ['off', 'tap', 'auto'];
+          const i = Math.max(0, order.indexOf(speechMode()));
+          setPref(settings, log, 'speech', order[(i + 1) % order.length]);
         } else if (row.key === 'parkedOnly') {
           setPref(settings, log, 'parkedOnly', settings.get('parkedOnly') !== true);
         } else if (row.key === 'demo') {
@@ -182,6 +220,10 @@ mgu.run({
           say(answered === c.ok ? 'Верно' : 'Неверно');
           return;
         }
+        if (speechMode() !== 'off') {
+          speakCurrent('Озвучка…');
+          return;
+        }
       }
       nextCard();
     }
@@ -192,12 +234,18 @@ mgu.run({
         doAdj();
         return;
       }
+      if (page === 'card' && speechMode() !== 'off' && curCard()) {
+        speakCurrent('Озвучка…');
+        return;
+      }
       const p = pos.fix();
       feed.refresh(p).then(function () {
         say(feed.status === 'online' ? 'Сеть: обновлено' : (feed.status === 'local' ? 'Локально' : feed.status));
         page = 'card';
         cardIdx = 0;
         answered = null;
+        lastSpokenIdx = -1;
+        maybeAutoSpeak();
       }).catch(function (e) { say(String(e && e.message || e)); });
     }
 
@@ -272,29 +320,37 @@ mgu.run({
         if (answered != null && c.why) {
           cv.text(c.why, 800, 490, 20, t.dim || t.text, { align: 'center', font: 'label' });
         } else {
-          cv.text('Выбор — вариант · Изменить — ответить · Дальше — следующая', 800, 500, 20, t.dim || t.text, { align: 'center', font: 'label' });
+          cv.text('Выбор — вариант · Изменить — ответить'
+            + (speechMode() !== 'off' ? ' · Дальше — озвучить' : ''), 800, 500, 20, t.dim || t.text, { align: 'center', font: 'label' });
         }
       } else {
         const lines = wrapLines(c.text, 70, 6);
         for (let i = 0; i < lines.length; i++) {
           cv.text(lines[i], 800, 250 + i * 36, 26, t.text, { align: 'center', font: 'label' });
         }
-        cv.text((cardIdx + 1) + ' / ' + cards().length + '  ·  Дальше / Выбор — следующая', 800, 500, 20, t.dim || t.text, { align: 'center', font: 'label' });
+        const hint = speechMode() === 'off'
+          ? ((cardIdx + 1) + ' / ' + cards().length + '  ·  Выбор — следующая')
+          : ((cardIdx + 1) + ' / ' + cards().length + '  ·  Изменить/Дальше — озвучить · Выбор — следующая');
+        cv.text(hint, 800, 500, 20, t.dim || t.text, { align: 'center', font: 'label' });
       }
     }
 
     function drawSettings(cv, t) {
       header(cv, t, 'Настройки');
       for (let i = 0; i < SET_ROWS.length; i++) {
-        const y = 170 + i * 55;
+        const y = 160 + i * 48;
         const row = SET_ROWS[i];
-        if (i === setIdx) cv.fillRect(80, y - 28, 1440, 48, 'rgba(255,255,255,0.08)');
+        if (i === setIdx) cv.fillRect(80, y - 26, 1440, 44, 'rgba(255,255,255,0.08)');
         let val = settings.get(row.key);
         if (row.key === 'parkedOnly') val = val === true ? 'да' : 'нет';
-        cv.text(row.title, 120, y, 28, t.text, { font: 'label' });
-        cv.text(String(val), 1480, y, 28, t.ok || t.dim, { align: 'right', font: 'bold' });
+        if (row.key === 'speech') {
+          val = speechMode() === 'auto' ? 'авто' : (speechMode() === 'tap' ? 'по кнопке' : 'выкл');
+        }
+        cv.text(row.title, 120, y, 26, t.text, { font: 'label' });
+        cv.text(String(val), 1480, y, 26, t.ok || t.dim, { align: 'right', font: 'bold' });
       }
-      cv.text('Выбор — строка · Изменить / Дальше — сменить', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('Озвучка экспериментальная: нужен интернет и плеер на голове', 800, 470, 20, t.warn || t.dim, { align: 'center', font: 'label' });
+      cv.text('Выбор — строка · Изменить / Дальше — сменить', 800, 505, 20, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
     ctx.loop('MAIN', 6, guard('draw', async function () {
@@ -306,6 +362,6 @@ mgu.run({
       await ui.image('MAIN_GFX', cv);
     }));
 
-    log.info('cabin_nearby started v0.1.0');
+    log.info('cabin_nearby started v0.1.1');
   },
 });

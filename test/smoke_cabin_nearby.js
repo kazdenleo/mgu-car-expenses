@@ -7,7 +7,12 @@ const { Feed } = require('../apps/cabin_nearby/feed');
 const app = require('../apps/cabin_nearby/app.json');
 
 assert.strictEqual(app.id, 'cabin_nearby');
-assert.strictEqual(app.version, '0.1.0');
+assert.strictEqual(app.version, '0.1.1');
+assert.ok(app.settings.some(function (s) { return s.key === 'speech'; }));
+
+const Speech = require('../apps/cabin_nearby/speech');
+assert.deepStrictEqual(Speech.chunkText('a'.repeat(10)), ['aaaaaaaaaa']);
+assert.ok(Speech.chunkText('слово '.repeat(50)).length >= 2);
 
 const d = Seeds.haversineKm(55.75, 37.62, 55.75, 37.62);
 assert.ok(d < 0.01);
