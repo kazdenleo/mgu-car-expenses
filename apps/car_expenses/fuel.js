@@ -60,6 +60,9 @@ FuelWatch.prototype.ingest = function (raw) {
     const liters = Math.round((cur.liters - prev.liters) * 10) / 10;
     const price = Number(this.settingsGet('fuelPrice')) || 0;
     const fuelType = this.settingsGet('fuelType') || 'ai95';
+    const cap = Number(this.settingsGet('tankCapacityL')) || 0;
+    // Near capacity after fill → treat as full tank (for l/100 km).
+    const fullTank = cap > 0 ? (cur.liters >= cap * 0.92) : (cur.liters >= 45);
     draft = {
       category: 'fuel',
       liters: liters,
@@ -68,6 +71,7 @@ FuelWatch.prototype.ingest = function (raw) {
       tankAfter: cur.liters,
       suggestedAmount: price > 0 ? Math.round(liters * price) : null,
       fuelType: fuelType,
+      fullTank: fullTank,
       note: fuelType,
       at: Date.now(),
       auto: true,

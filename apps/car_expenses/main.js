@@ -779,12 +779,18 @@ mgu.run({
           onDone: function (v) {
             amount = v;
             if (!(amount > 0)) { say('Введите сумму'); return; }
+            const cap = Number(settings.get('tankCapacityL')) || 0;
+            const tlNow = tankLive();
+            const tankNow = tlNow && tlNow.liters != null ? tlNow.liters : null;
             store.add({
               category: cat.id,
               amount: amount,
               liters: cat.id === 'fuel' && liters > 0 ? liters : null,
               odometerKm: liveOdo(),
               note: cat.id === 'fuel' ? fuelTypeLabel() : '',
+              fullTank: cat.id === 'fuel'
+                ? (cap > 0 && tankNow != null ? tankNow >= cap * 0.92 : true)
+                : null,
             });
             say('Сохранено: ' + cat.title + ' ' + money(amount, cur));
             amount = 0;
@@ -814,6 +820,7 @@ mgu.run({
               liters: d.liters,
               odometerKm: d.odometerKm,
               auto: true,
+              fullTank: d.fullTank !== false,
               note: fuelTypeLabel() + ' · авто',
             });
             store.clearDraft();
@@ -884,28 +891,66 @@ mgu.run({
     }
 
     function drawSummary(cv, t) {
-      const sum = store.monthSummary(new Date());
       const cur = curSym();
       const odo = liveOdo();
       const tl = tankLive();
       const tank = tl && tl.liters != null ? tl.liters : fuel.current().liters;
       const cap = Number(settings.get('tankCapacityL')) || 0;
-      header(cv, t, 'Этот месяц');
-      cv.text(money(sum.total, cur), 800, 200, 88, t.text, { align: 'center', font: 'num' });
-      cv.text('всего · ' + sum.count + ' записей', 800, 255, 26, t.dim || t.text, { align: 'center', font: 'label' });
-      cv.text('Топливо (' + fuelTypeLabel() + ')  ' + money(sum.fuel, cur)
-        + (sum.liters ? '  /  ' + sum.liters.toFixed(1) + ' л' : ''), 120, 330, 30, t.text, { font: 'label' });
-      const perLabel = cur === 'RUB' ? 'руб/км' : (cur + '/км');
-      cv.text(perLabel + '  ' + (sum.perKm != null ? sum.perKm.toFixed(2) : '—'), 120, 375, 30, t.text, { font: 'label' });
+      const dash = store.dashboard(new Date(), tank, cap);
+      const sum = dash.month;
+      const eco = dash.eco;
+      const unit = cur === 'RUB' ? 'руб' : cur;
+
+      header(cv, t, 'Сводка');
+      cv.text(money(sum.total, cur), 400, 175, 72, t.text, { align: 'center', font: 'num' });
+      cv.text('этот месяц · ' + sum.count + ' зап.', 400, 220, 22, t.dim || t.text, { align: 'center', font: 'label' });
+      if (dash.deltaTotal != null) {
+        const dlt = dash.deltaTotal;
+        const dltTxt = (dlt >= 0 ? '+' : '') + money(Math.abs(dlt), cur) + ' к прошл.';
+        cv.text(dltTxt, 400, 250, 20, dlt > 0 ? (t.warn || t.dim) : (t.ok || t.dim), { align: 'center', font: 'label' });
+      } else {
+        cv.text('прошлый: ' + money(dash.prevMonth.total, cur), 400, 250, 20, t.dim || t.text, { align: 'center', font: 'label' });
+      }
+
+      const l100 = eco.lPer100 != null ? eco.lPer100.toFixed(1) : '—';
+      const last100 = eco.lastLPer100 != null ? eco.lastLPer100.toFixed(1) : '—';
+      cv.text(l100, 1200, 175, 72, t.text, { align: 'center', font: 'num' });
+      cv.text('л/100 км · ср.', 1200, 220, 22, t.dim || t.text, { align: 'center', font: 'label' });
+      cv.text('посл. бак ' + last100 + (eco.samples ? ' · n=' + eco.samples : ''), 1200, 250, 20, t.dim || t.text, { align: 'center', font: 'label' });
+
+      cv.text('Топливо  ' + money(sum.fuel, cur)
+        + (sum.liters ? ' / ' + sum.liters.toFixed(0) + ' л' : '')
+        + '    Сервис  ' + money(sum.service, cur)
+        + '    Прочее  ' + money(sum.other, cur), 80, 310, 26, t.text, { font: 'label' });
+
+      const perKm = sum.perKm != null ? sum.perKm.toFixed(2) : '—';
+      const fuelKm = sum.fuelPerKm != null ? sum.fuelPerKm.toFixed(2) : '—';
+      const avgP = (sum.avgPrice != null ? sum.avgPrice : eco.avgPrice);
+      const priceTxt = avgP != null ? avgP.toFixed(1) + ' ' + unit + '/л' : '—';
+      const dayTxt = sum.perDay != null ? money(Math.round(sum.perDay), cur) + '/день' : '—';
+      cv.text(unit + '/км  ' + perKm + ' (всё) · ' + fuelKm + ' (топливо)     '
+        + priceTxt + '     ' + dayTxt, 80, 355, 24, t.text, { font: 'label' });
+
       let tankTxt = tank != null ? Math.round(tank) + ' л' : '—';
-      if (tank != null && cap > 0) tankTxt += ' / ' + cap + ' л';
+      if (tank != null && cap > 0) tankTxt += ' / ' + cap;
+      let rangeTxt = dash.rangeKm != null ? ('запас ~' + StoreMod.fmtKm(dash.rangeKm) + ' км') : '';
       cv.text('Пробег  ' + (odo != null ? StoreMod.fmtKm(odo) + ' км' : '—')
-        + '    Бак  ' + tankTxt, 120, 420, 26, t.dim || t.text, { font: 'label' });
+        + '    Бак  ' + tankTxt
+        + (rangeTxt ? '    ' + rangeTxt : '')
+        + '    ' + fuelTypeLabel(), 80, 400, 24, t.dim || t.text, { font: 'label' });
+
+      if (dash.topCats.length) {
+        const tops = dash.topCats.map(function (c) {
+          return c.title + ' ' + money(Math.round(c.amount), cur);
+        }).join('  ·  ');
+        cv.text('Топ: ' + tops, 80, 440, 22, t.dim || t.text, { font: 'label' });
+      }
+
       const due = store.intervals().map(function (iv) {
         return { iv: iv, st: StoreMod.intervalStatus(iv, odo) };
       }).filter(function (x) { return x.st.state === 'due' || x.st.state === 'soon'; });
       if (due.length) {
-        cv.text('Скоро: ' + due[0].iv.title + ' · ' + due[0].st.label, 120, 475, 24, stateColor(t, due[0].st.state), { font: 'label' });
+        cv.text('Скоро: ' + due[0].iv.title + ' · ' + due[0].st.label, 80, 478, 22, stateColor(t, due[0].st.state), { font: 'label' });
       }
     }
 
@@ -1042,6 +1087,6 @@ mgu.run({
     }));
 
     if (store.getDraft()) page = 'draft';
-    log.info('car_expenses started v0.4.2 numpad amounts step 10');
+    log.info('car_expenses started v0.5.0 analytics dashboard');
   },
 });

@@ -70,4 +70,13 @@ assert.strictEqual(store.removeCategory('fuel'), false); // core
 assert.strictEqual(store.removeCategory('charging'), true);
 assert.strictEqual(StoreMod.fuelTypeTitle('ai98'), 'АИ-98');
 
+store.add({ category: 'fuel', amount: 3000, liters: 50, odometerKm: 13000, fullTank: true });
+store.add({ category: 'fuel', amount: 2800, liters: 45, odometerKm: 13800, fullTank: true });
+const eco = store.fuelEconomy();
+assert.ok(eco.lPer100 != null && eco.lPer100 > 4 && eco.lPer100 < 15);
+assert.ok(eco.samples >= 1);
+const dash = store.dashboard(new Date(), 30, 60);
+assert.ok(dash.month.total >= 0);
+assert.ok(dash.rangeKm != null && dash.rangeKm > 0);
+
 console.log('smoke ok');

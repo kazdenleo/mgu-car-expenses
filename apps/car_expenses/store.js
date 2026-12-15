@@ -379,8 +379,13 @@ Store.prototype.add = function (entry) {
     odometerKm: entry.odometerKm != null && isFinite(entry.odometerKm) ? Math.round(entry.odometerKm) : null,
     note: entry.note || '',
     auto: !!entry.auto,
+    fullTank: entry.fullTank != null ? !!entry.fullTank : null,
+    pricePerL: entry.pricePerL != null && isFinite(entry.pricePerL) ? Number(entry.pricePerL) : null,
     createdAt: Date.now(),
   };
+  if (e.category === 'fuel' && e.liters > 0 && e.amount > 0 && e.pricePerL == null) {
+    e.pricePerL = Math.round((e.amount / e.liters) * 100) / 100;
+  }
   this.data.entries.push(e);
   this._save();
   return e;
@@ -526,6 +531,7 @@ Store.prototype.monthSummary = function (when) {
   let total = 0;
   let fuel = 0;
   let liters = 0;
+  let service = 0;
   const byCat = {};
   for (let i = 0; i < list.length; i++) {
     const e = list[i];
@@ -535,6 +541,8 @@ Store.prototype.monthSummary = function (when) {
     if (e.category === 'fuel') {
       fuel += a;
       if (e.liters) liters += Number(e.liters) || 0;
+    } else if (e.category === 'service') {
+      service += a;
     }
   }
   let odoMin = null;
@@ -546,15 +554,97 @@ Store.prototype.monthSummary = function (when) {
     if (odoMax == null || o > odoMax) odoMax = o;
   }
   const km = odoMin != null && odoMax != null && odoMax > odoMin ? (odoMax - odoMin) : null;
+  const day = (when instanceof Date ? when : new Date()).getDate() || 1;
   return {
     key: key,
     total: total,
     fuel: fuel,
+    service: service,
+    other: Math.max(0, total - fuel - service),
     liters: liters,
     byCat: byCat,
     count: list.length,
     km: km,
     perKm: km && km > 0 ? total / km : null,
+    fuelPerKm: km && km > 0 && fuel > 0 ? fuel / km : null,
+    perDay: total / day,
+    avgPrice: liters > 0 ? fuel / liters : null,
+  };
+};
+
+/**
+ * Fuel economy from consecutive fills with odometer (tank-to-tank when fullTank).
+ * @returns {{ lPer100, lastLPer100, avgPrice, samples, totalKm, totalLiters }}
+ */
+Store.prototype.fuelEconomy = function () {
+  const fills = this.data.entries.filter(function (e) {
+    return e.category === 'fuel' && e.liters > 0 && e.odometerKm != null && isFinite(e.odometerKm);
+  }).slice().sort(function (a, b) {
+    if (a.odometerKm !== b.odometerKm) return a.odometerKm - b.odometerKm;
+    return (a.createdAt || 0) - (b.createdAt || 0);
+  });
+
+  let sumL = 0;
+  let sumKm = 0;
+  let lastLPer100 = null;
+  let priceSum = 0;
+  let priceN = 0;
+  const samples = [];
+
+  for (let i = 0; i < fills.length; i++) {
+    const f = fills[i];
+    const ppl = f.pricePerL != null ? f.pricePerL
+      : (f.amount > 0 && f.liters > 0 ? f.amount / f.liters : null);
+    if (ppl != null && isFinite(ppl)) { priceSum += ppl; priceN++; }
+
+    if (i === 0) continue;
+    const prev = fills[i - 1];
+    const dKm = f.odometerKm - prev.odometerKm;
+    if (!(dKm > 20) || !(f.liters > 0)) continue;
+    // Prefer closing on full tank; otherwise use every pair (partials still measure).
+    if (f.fullTank === false) continue;
+    const l100 = (f.liters / dKm) * 100;
+    if (!(l100 > 0) || l100 > 40) continue; // ignore absurd
+    samples.push({ from: prev.odometerKm, to: f.odometerKm, km: dKm, liters: f.liters, lPer100: l100 });
+    sumL += f.liters;
+    sumKm += dKm;
+    lastLPer100 = l100;
+  }
+
+  return {
+    lPer100: sumKm > 0 ? (sumL / sumKm) * 100 : null,
+    lastLPer100: lastLPer100,
+    avgPrice: priceN > 0 ? priceSum / priceN : null,
+    samples: samples.length,
+    totalKm: sumKm || null,
+    totalLiters: sumL || null,
+  };
+};
+
+/** Dashboard bundle for the summary screen. */
+Store.prototype.dashboard = function (when, tankLiters, tankCap) {
+  const now = when || new Date();
+  const cur = this.monthSummary(now);
+  const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 15);
+  const prev = this.monthSummary(prevDate);
+  const eco = this.fuelEconomy();
+  let rangeKm = null;
+  if (tankLiters != null && eco.lPer100 > 0) {
+    rangeKm = Math.round((tankLiters / eco.lPer100) * 100);
+  } else if (tankLiters != null && tankCap > 0 && eco.lPer100 > 0) {
+    rangeKm = Math.round((tankLiters / eco.lPer100) * 100);
+  }
+  const topCats = Object.keys(cur.byCat).map(function (id) {
+    return { id: id, amount: cur.byCat[id], title: categoryTitle(id) };
+  }).sort(function (a, b) { return b.amount - a.amount; }).slice(0, 3);
+
+  return {
+    month: cur,
+    prevMonth: prev,
+    eco: eco,
+    rangeKm: rangeKm,
+    topCats: topCats,
+    deltaTotal: prev.total > 0 ? cur.total - prev.total : null,
   };
 };
 
