@@ -70,13 +70,14 @@ assert.strictEqual(store.removeCategory('fuel'), false); // core
 assert.strictEqual(store.removeCategory('charging'), true);
 assert.strictEqual(StoreMod.fuelTypeTitle('ai98'), 'АИ-98');
 
-store.add({ category: 'fuel', amount: 3000, liters: 50, odometerKm: 13000, fullTank: true });
-store.add({ category: 'fuel', amount: 2800, liters: 45, odometerKm: 13800, fullTank: true });
-const eco = store.fuelEconomy();
-assert.ok(eco.lPer100 != null && eco.lPer100 > 4 && eco.lPer100 < 15);
-assert.ok(eco.samples >= 1);
-const dash = store.dashboard(new Date(), 30, 60);
-assert.ok(dash.month.total >= 0);
-assert.ok(dash.rangeKm != null && dash.rangeKm > 0);
+const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'mgu-eco-'));
+const ecoStore = new StoreMod.Store(dir2, console);
+ecoStore.add({ category: 'fuel', amount: 3000, liters: 50, odometerKm: 20000, fullTank: true });
+ecoStore.add({ category: 'fuel', amount: 2800, liters: 48, odometerKm: 20600, fullTank: true }); // 8.0 л/100
+const eco = ecoStore.fuelEconomy();
+assert.ok(Math.abs(eco.lPer100 - 8) < 0.2, 'l/100=' + eco.lPer100);
+assert.strictEqual(eco.samples, 1);
+const dash = ecoStore.dashboard(new Date(), 30, 60);
+assert.ok(dash.rangeKm != null && dash.rangeKm > 200);
 
 console.log('smoke ok');

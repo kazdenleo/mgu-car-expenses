@@ -604,7 +604,7 @@ Store.prototype.fuelEconomy = function () {
     // Prefer closing on full tank; otherwise use every pair (partials still measure).
     if (f.fullTank === false) continue;
     const l100 = (f.liters / dKm) * 100;
-    if (!(l100 > 0) || l100 > 40) continue; // ignore absurd
+    if (!(l100 >= 2) || l100 > 30) continue; // ignore absurd / missing odo jumps
     samples.push({ from: prev.odometerKm, to: f.odometerKm, km: dKm, liters: f.liters, lPer100: l100 });
     sumL += f.liters;
     sumKm += dKm;
