@@ -12,7 +12,7 @@
       "description": "Расходы, автозаправка, свои интервалы ТО и журнал работ"
     }
   },
-  "version": "0.3.0",
+  "version": "0.4.0",
   "vendor": "custom",
   "loggingId": "OAEX",
   "iconGlyph": "wrench",
@@ -51,6 +51,8 @@
   "settings": [
     {"key": "fuelPrice", "label": "Цена литра по умолчанию", "type": "number", "unit": "руб", "default": 60, "steps": [45, 50, 55, 58, 60, 62, 65, 70, 75, 80]},
     {"key": "fillThresholdL", "label": "Порог заправки", "type": "number", "unit": "л", "default": 3, "steps": [2, 3, 4, 5, 8]},
+    {"key": "fuelType", "label": "Вид топлива", "type": "choice", "default": "ai95", "options": [["ai95", "АИ-95"], ["ai98", "АИ-98"], ["ai92", "АИ-92"], ["diesel", "Дизель"], ["gas", "Газ / LPG"], ["electric", "Электро"]]},
+    {"key": "tankCapacityL", "label": "Объём бака", "type": "number", "unit": "л", "default": 60, "steps": [40, 45, 50, 55, 60, 65, 70, 80, 90]},
     {"key": "currency", "label": "Валюта", "type": "choice", "default": "RUB", "options": [["RUB", "руб"], ["EUR", "EUR"], ["USD", "USD"]]},
     {"key": "theme", "label": "Colour theme", "type": "choice", "default": "m_tricolour", "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]]},
     {"key": "layout", "label": "Screen layout", "type": "choice", "default": "full", "options": [["full", "Full screen"], ["standard", "Standard"]]},

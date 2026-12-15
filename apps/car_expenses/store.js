@@ -6,14 +6,60 @@
 const fs = require('fs');
 const path = require('path');
 
+/** Always-on expense categories (user can hide none of the core fuel/service). */
 const CATEGORIES = [
-  { id: 'fuel', title: 'Топливо' },
+  { id: 'fuel', title: 'Топливо', core: true },
   { id: 'wash', title: 'Мойка' },
   { id: 'tires', title: 'Шины' },
-  { id: 'service', title: 'Сервис' },
+  { id: 'service', title: 'Сервис', core: true },
   { id: 'insurance', title: 'Страховка' },
   { id: 'parking', title: 'Парковка' },
-  { id: 'other', title: 'Прочее' },
+  { id: 'tolls', title: 'Платные дороги' },
+  { id: 'fines', title: 'Штрафы' },
+  { id: 'parts', title: 'Запчасти' },
+  { id: 'tax', title: 'Налог / регистрация' },
+  { id: 'other', title: 'Прочее', core: true },
+];
+
+/** Optional categories the user can add from Settings (not in the default list). */
+const CATEGORY_CATALOG = [
+  { id: 'charging', title: 'Зарядка EV' },
+  { id: 'gas', title: 'Газ / LPG' },
+  { id: 'detailing', title: 'Детейлинг' },
+  { id: 'towing', title: 'Эвакуатор' },
+  { id: 'ferry', title: 'Паром / жд' },
+  { id: 'accessories', title: 'Аксессуары' },
+  { id: 'subscription', title: 'Подписки BMW' },
+  { id: 'glass', title: 'Стёкла / фары' },
+  { id: 'body', title: 'Кузов / покраска' },
+  { id: 'diagnostics', title: 'Диагностика' },
+];
+
+/** Short names for «своя категория» (no free-text keyboard on iDrive). */
+const CATEGORY_NAME_PRESETS = [
+  'Аренда',
+  'Ключи / брелок',
+  'Чип-тюнинг',
+  'Охранная система',
+  'Зимняя подготовка',
+  'Летняя подготовка',
+  'Подарки в авто',
+  'Прочее',
+];
+
+const FUEL_TYPES = [
+  { id: 'ai95', title: 'АИ-95' },
+  { id: 'ai98', title: 'АИ-98' },
+  { id: 'ai92', title: 'АИ-92' },
+  { id: 'diesel', title: 'Дизель' },
+  { id: 'gas', title: 'Газ / LPG' },
+  { id: 'electric', title: 'Электро' },
+];
+
+const CURRENCIES = [
+  { id: 'RUB', title: 'руб (RUB)' },
+  { id: 'EUR', title: 'EUR' },
+  { id: 'USD', title: 'USD' },
 ];
 
 /** Predefined workshop jobs; intervalId links to a maintenance interval to reset. */
@@ -49,11 +95,31 @@ const DEFAULT_INTERVALS = [
   { id: 'inspection', title: 'ТО / инспекция', everyKm: 15000, everyMonths: 12 },
 ];
 
-function categoryTitle(id) {
-  for (let i = 0; i < CATEGORIES.length; i++) {
-    if (CATEGORIES[i].id === id) return CATEGORIES[i].title;
+function findInList(list, id) {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].id === id) return list[i];
   }
+  return null;
+}
+
+function categoryTitle(id, categories) {
+  const list = categories || CATEGORIES;
+  const hit = findInList(list, id);
+  if (hit) return hit.title;
+  const cat = findInList(CATEGORY_CATALOG, id);
+  if (cat) return cat.title;
   return id || 'Прочее';
+}
+
+function fuelTypeTitle(id) {
+  const hit = findInList(FUEL_TYPES, id);
+  return hit ? hit.title : (id || 'АИ-95');
+}
+
+function defaultCategories() {
+  return CATEGORIES.map(function (c) {
+    return { id: c.id, title: c.title, core: !!c.core };
+  });
 }
 
 function workTypeById(id) {
@@ -171,12 +237,13 @@ function Store(dataDir, log) {
   this.file = path.join(dataDir || '.', 'expenses.json');
   this.log = log || { warn: function () {}, info: function () {} };
   this.data = {
-    version: 2,
+    version: 3,
     entries: [],
     draft: null,
     tank: null,
     intervals: defaultIntervalRows(),
     works: [],
+    categories: defaultCategories(),
   };
   this._load();
 }
@@ -193,11 +260,36 @@ Store.prototype._load = function () {
       if (Array.isArray(j.intervals) && j.intervals.length) {
         this.data.intervals = this._mergeIntervals(j.intervals);
       }
-      this.data.version = 2;
+      this.data.categories = this._mergeCategories(j.categories);
+      this.data.version = 3;
     }
   } catch (e) {
     if (e && e.code !== 'ENOENT') this.log.warn('expenses load: ' + (e.message || e));
   }
+};
+
+Store.prototype._mergeCategories = function (saved) {
+  if (!Array.isArray(saved) || !saved.length) return defaultCategories();
+  const out = [];
+  const seen = {};
+  saved.forEach(function (c) {
+    if (!c || !c.id || !c.title || seen[c.id]) return;
+    seen[c.id] = true;
+    const builtin = findInList(CATEGORIES, c.id);
+    out.push({
+      id: String(c.id),
+      title: String(c.title).slice(0, 40),
+      core: !!(c.core || (builtin && builtin.core)),
+    });
+  });
+  // ensure core builtins always present
+  defaultCategories().forEach(function (def) {
+    if (def.core && !seen[def.id]) {
+      out.unshift(def);
+      seen[def.id] = true;
+    }
+  });
+  return out.length ? out : defaultCategories();
 };
 
 Store.prototype._mergeIntervals = function (saved) {
@@ -224,6 +316,51 @@ Store.prototype._save = function () {
   } catch (e) {
     this.log.warn('expenses save: ' + (e.message || e));
   }
+};
+
+Store.prototype.categories = function () {
+  return this.data.categories.slice();
+};
+
+Store.prototype.categoryTitle = function (id) {
+  return categoryTitle(id, this.data.categories);
+};
+
+Store.prototype.catalogAvailable = function () {
+  const have = {};
+  this.data.categories.forEach(function (c) { have[c.id] = true; });
+  const out = CATEGORY_CATALOG.filter(function (c) { return !have[c.id]; });
+  // also offer builtins that user removed (non-core)
+  CATEGORIES.forEach(function (c) {
+    if (!c.core && !have[c.id] && !findInList(out, c.id)) {
+      out.push({ id: c.id, title: c.title });
+    }
+  });
+  return out;
+};
+
+Store.prototype.addCategory = function (spec) {
+  if (!spec) return null;
+  let id = spec.id;
+  let title = (spec.title && String(spec.title).trim()) || '';
+  if (!id && title) {
+    id = 'c_' + title.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '_').slice(0, 24);
+    if (!id || id === 'c_') id = 'c_' + Date.now().toString(36);
+  }
+  if (!id || !title) return null;
+  if (findInList(this.data.categories, id)) return null;
+  const row = { id: id, title: title.slice(0, 40), core: false };
+  this.data.categories.push(row);
+  this._save();
+  return row;
+};
+
+Store.prototype.removeCategory = function (id) {
+  const cur = findInList(this.data.categories, id);
+  if (!cur || cur.core) return false;
+  this.data.categories = this.data.categories.filter(function (c) { return c.id !== id; });
+  this._save();
+  return true;
 };
 
 Store.prototype.entries = function () {
@@ -424,9 +561,14 @@ Store.prototype.monthSummary = function (when) {
 module.exports = {
   Store: Store,
   CATEGORIES: CATEGORIES,
+  CATEGORY_CATALOG: CATEGORY_CATALOG,
+  CATEGORY_NAME_PRESETS: CATEGORY_NAME_PRESETS,
+  FUEL_TYPES: FUEL_TYPES,
+  CURRENCIES: CURRENCIES,
   WORK_TYPES: WORK_TYPES,
   DEFAULT_INTERVALS: DEFAULT_INTERVALS,
   categoryTitle: categoryTitle,
+  fuelTypeTitle: fuelTypeTitle,
   workTypeById: workTypeById,
   workTitleOf: workTitleOf,
   intervalStatus: intervalStatus,

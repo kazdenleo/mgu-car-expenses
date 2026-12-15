@@ -11,13 +11,14 @@ const StoreMod = require('./store');
 const FuelMod = require('./fuel');
 const Sheets = require('./sheets');
 
-const PAGES = ['summary', 'add', 'journal', 'intervals', 'works'];
+const PAGES = ['summary', 'add', 'journal', 'intervals', 'works', 'settings'];
 const PAGE_TITLE = {
   summary: 'Сводка',
   add: 'Добавить',
   journal: 'Журнал',
   intervals: 'Интервалы',
   works: 'Работы',
+  settings: 'Настройки',
   draft: 'Заправка',
 };
 /** Amount steps for quick + on Add (double-tap Adj cycles). Default 1000. */
@@ -102,7 +103,6 @@ mgu.run({
     };
 
     const store = new StoreMod.Store(ctx.dataDir, log);
-    const cats = StoreMod.CATEGORIES;
     const workTypes = StoreMod.WORK_TYPES;
     let page = 'summary';
     let catIdx = 0;
@@ -112,6 +112,15 @@ mgu.run({
     let journalIdx = 0;
     let intervalIdx = 0;
     let worksIdx = 0;
+    let settingsIdx = 0;
+    let catManageIdx = 0;
+
+    function cats() { return store.categories(); }
+    function setPref(key, value) {
+      try { settings.set(key, value, 'user'); } catch (e) {
+        try { settings.set(key, value); } catch (e2) { log.warn('settings.set: ' + (e2 && e2.message || e2)); }
+      }
+    }
     let cbsList = [];
     let cbsSba = null;
     let tankLive = { liters: null, odo: null, range: null };
@@ -131,6 +140,8 @@ mgu.run({
     });
 
     const curSym = function () { return settings.get('currency') || 'RUB'; };
+    const fuelTypeId = function () { return settings.get('fuelType') || 'ai95'; };
+    const fuelTypeLabel = function () { return StoreMod.fuelTypeTitle(fuelTypeId()); };
     const liveOdo = function () {
       if (tankLive.odo != null) return tankLive.odo;
       const t = fuel.current();
@@ -334,6 +345,182 @@ mgu.run({
       openSheet(card);
     }
 
+    /* ---- settings ---- */
+    function settingsRows() {
+      const cur = curSym();
+      const price = Number(settings.get('fuelPrice')) || 0;
+      const thr = Number(settings.get('fillThresholdL')) || 3;
+      const tank = Number(settings.get('tankCapacityL')) || 0;
+      const demo = settings.get('demo') || 'auto';
+      return [
+        { id: 'currency', title: 'Валюта', value: cur === 'RUB' ? 'руб' : cur },
+        { id: 'fuelType', title: 'Вид топлива', value: fuelTypeLabel() },
+        { id: 'fuelPrice', title: 'Цена литра', value: price ? money(price, cur) : '—' },
+        { id: 'fillThresholdL', title: 'Порог заправки', value: thr + ' л' },
+        { id: 'tankCapacityL', title: 'Объём бака', value: tank ? (tank + ' л') : '—' },
+        { id: 'categories', title: 'Категории трат', value: cats().length + ' шт' },
+        { id: 'demo', title: 'Демо-данные', value: demo === 'on' ? 'вкл' : (demo === 'off' ? 'выкл' : 'авто') },
+      ];
+    }
+
+    function openCurrency() {
+      openSheet(Sheets.pickListSheet({
+        title: 'Валюта',
+        selectedId: curSym(),
+        items: StoreMod.CURRENCIES.map(function (c) { return { id: c.id, title: c.title }; }),
+        onPick: function (it) { setPref('currency', it.id); say('Валюта: ' + it.title); },
+      }));
+    }
+
+    function openFuelType() {
+      openSheet(Sheets.pickListSheet({
+        title: 'Вид топлива',
+        selectedId: fuelTypeId(),
+        items: StoreMod.FUEL_TYPES.map(function (c) { return { id: c.id, title: c.title }; }),
+        onPick: function (it) { setPref('fuelType', it.id); say('Топливо: ' + it.title); },
+      }));
+    }
+
+    function openFuelPrice() {
+      openSheet(Sheets.stepperSheet({
+        title: 'Цена литра',
+        value: Number(settings.get('fuelPrice')) || 60,
+        step: 1,
+        min: 0,
+        max: 500,
+        unit: curSym() === 'RUB' ? 'руб' : curSym(),
+        onDone: function (v) { setPref('fuelPrice', v); say('Цена: ' + money(v, curSym())); },
+      }));
+    }
+
+    function openFillThreshold() {
+      openSheet(Sheets.stepperSheet({
+        title: 'Порог заправки',
+        value: Number(settings.get('fillThresholdL')) || 3,
+        step: 1,
+        min: 1,
+        max: 20,
+        unit: 'л',
+        onDone: function (v) { setPref('fillThresholdL', v); say('Порог: ' + v + ' л'); },
+      }));
+    }
+
+    function openTankCapacity() {
+      openSheet(Sheets.stepperSheet({
+        title: 'Объём бака',
+        value: Number(settings.get('tankCapacityL')) || 60,
+        step: 5,
+        min: 20,
+        max: 150,
+        unit: 'л',
+        onDone: function (v) { setPref('tankCapacityL', v); say('Бак: ' + v + ' л'); },
+      }));
+    }
+
+    function openDemo() {
+      openSheet(Sheets.pickListSheet({
+        title: 'Демо-данные',
+        selectedId: settings.get('demo') || 'auto',
+        items: [
+          { id: 'auto', title: 'Авто' },
+          { id: 'on', title: 'Всегда' },
+          { id: 'off', title: 'Никогда' },
+        ],
+        onPick: function (it) { setPref('demo', it.id); say('Демо: ' + it.title); },
+      }));
+    }
+
+    function findCat(id) {
+      return cats().filter(function (c) { return c.id === id; })[0] || null;
+    }
+
+    function openCategoriesMenu() {
+      const list = cats();
+      if (catManageIdx >= list.length) catManageIdx = Math.max(0, list.length - 1);
+      openSheet(Sheets.pickListSheet({
+        title: 'Категории · ' + list.length,
+        selectedIndex: catManageIdx,
+        items: list.map(function (c) {
+          return { id: c.id, title: c.title, value: c.core ? 'базовая' : 'удалить' };
+        }).concat([
+          { id: '__add', title: '+ Добавить категорию' },
+          { id: '__done', title: 'Готово' },
+        ]),
+        onPick: function (it) {
+          if (it.id === '__done') return;
+          if (it.id === '__add') {
+            setTimeout(function () { openAddCategoryThenRefresh(); }, 0);
+            return;
+          }
+          const c = findCat(it.id);
+          if (!c) return;
+          for (let i = 0; i < list.length; i++) {
+            if (list[i].id === c.id) { catManageIdx = i; break; }
+          }
+          if (c.core) {
+            say('Базовую нельзя удалить');
+            setTimeout(function () { openCategoriesMenu(); }, 0);
+            return;
+          }
+          setTimeout(function () { confirmRemoveCategory(c); }, 0);
+        },
+      }));
+    }
+
+    function openAddCategoryThenRefresh() {
+      const avail = store.catalogAvailable();
+      const items = avail.map(function (c) { return { id: c.id, title: c.title }; });
+      StoreMod.CATEGORY_NAME_PRESETS.forEach(function (t) {
+        items.push({ id: 'name:' + t, title: 'Своя: ' + t });
+      });
+      if (!items.length) { say('Все из каталога уже есть'); return; }
+      openSheet(Sheets.pickListSheet({
+        title: 'Добавить категорию',
+        items: items,
+        onPick: function (it) {
+          let row;
+          if (String(it.id).indexOf('name:') === 0) {
+            row = store.addCategory({ title: it.title.replace(/^Своя:\s*/, '') });
+          } else {
+            row = store.addCategory({ id: it.id, title: it.title });
+          }
+          if (row) say('Добавлено: ' + row.title);
+          else say('Уже есть');
+          setTimeout(function () { openCategoriesMenu(); }, 0);
+        },
+      }));
+    }
+
+    function confirmRemoveCategory(c) {
+      openSheet(Sheets.pickListSheet({
+        title: 'Удалить «' + c.title + '»?',
+        items: [
+          { id: 'no', title: 'Отмена' },
+          { id: 'yes', title: 'Удалить' },
+        ],
+        onPick: function (it) {
+          if (it.id === 'yes') {
+            store.removeCategory(c.id);
+            say('Удалено: ' + c.title);
+            if (catIdx >= cats().length) catIdx = 0;
+            if (catManageIdx >= cats().length) catManageIdx = Math.max(0, cats().length - 1);
+          }
+          setTimeout(function () { openCategoriesMenu(); }, 0);
+        },
+      }));
+    }
+
+    function openSetting(row) {
+      if (!row) return;
+      if (row.id === 'currency') openCurrency();
+      else if (row.id === 'fuelType') openFuelType();
+      else if (row.id === 'fuelPrice') openFuelPrice();
+      else if (row.id === 'fillThresholdL') openFillThreshold();
+      else if (row.id === 'tankCapacityL') openTankCapacity();
+      else if (row.id === 'categories') openCategoriesMenu();
+      else if (row.id === 'demo') openDemo();
+    }
+
     /* ---- vehicle signals ---- */
     sig.watch(KOMBI_IF, '1', {
       statusRangeTankStatus: guard('tank', function (v) {
@@ -387,8 +574,10 @@ mgu.run({
     /* ---- buttons ---- */
     function doSelect() {
       if (page === 'add') {
-        catIdx = (catIdx + 1) % cats.length;
-        if (cats[catIdx].id !== 'fuel') liters = 0;
+        const list = cats();
+        if (!list.length) return;
+        catIdx = (catIdx + 1) % list.length;
+        if (list[catIdx].id !== 'fuel') liters = 0;
       } else if (page === 'journal') {
         const list = store.entries();
         if (list.length) journalIdx = (journalIdx + 1) % list.length;
@@ -401,12 +590,21 @@ mgu.run({
       } else if (page === 'works') {
         const list = store.works();
         if (list.length) worksIdx = (worksIdx + 1) % list.length;
+      } else if (page === 'settings') {
+        const list = settingsRows();
+        if (list.length) settingsIdx = (settingsIdx + 1) % list.length;
       }
     }
 
     function doAdj() {
+      if (page === 'settings') {
+        openSetting(settingsRows()[settingsIdx]);
+        return;
+      }
       if (page === 'add' || page === 'draft') {
-        if (page === 'add' && cats[catIdx].id === 'fuel' && adjMode >= ADJ_STEPS.length) {
+        const list = cats();
+        const cat = list[catIdx] || list[0];
+        if (page === 'add' && cat && cat.id === 'fuel' && adjMode >= ADJ_STEPS.length) {
           liters += L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length];
           return;
         }
@@ -429,7 +627,13 @@ mgu.run({
     }
 
     function longAdj() {
-      if (page === 'add' && cats[catIdx].id === 'fuel') {
+      if (page === 'settings') {
+        openSetting(settingsRows()[settingsIdx]);
+        return;
+      }
+      const list = cats();
+      const cat = list[catIdx] || list[0];
+      if (page === 'add' && cat && cat.id === 'fuel') {
         adjMode = (adjMode + 1) % (ADJ_STEPS.length + L_STEPS.length);
         if (adjMode < ADJ_STEPS.length) say('Шаг: +' + ADJ_STEPS[adjMode] + ' руб');
         else say('Шаг: +' + L_STEPS[adjMode - ADJ_STEPS.length] + ' л');
@@ -448,9 +652,12 @@ mgu.run({
 
     function doGo() {
       const cur = curSym();
+      if (page === 'settings') {
+        openSetting(settingsRows()[settingsIdx]);
+        return;
+      }
       if (page === 'add') {
         if (!(amount > 0)) {
-          // open stepper instead of cryptic + clicks only
           openSheet(Sheets.stepperSheet({
             title: 'Сумма траты',
             value: amount || 0,
@@ -462,12 +669,15 @@ mgu.run({
           }));
           return;
         }
-        const cat = cats[catIdx];
+        const list = cats();
+        const cat = list[catIdx] || list[0];
+        if (!cat) { say('Нет категорий'); return; }
         store.add({
           category: cat.id,
           amount: amount,
           liters: cat.id === 'fuel' && liters > 0 ? liters : null,
           odometerKm: liveOdo(),
+          note: cat.id === 'fuel' ? fuelTypeLabel() : '',
         });
         say('Сохранено: ' + cat.title + ' ' + money(amount, cur));
         amount = 0;
@@ -498,7 +708,7 @@ mgu.run({
           liters: d.liters,
           odometerKm: d.odometerKm,
           auto: true,
-          note: 'авто',
+          note: fuelTypeLabel() + ' · авто',
         });
         store.clearDraft();
         amount = 0;
@@ -570,13 +780,18 @@ mgu.run({
       const cur = curSym();
       const odo = liveOdo();
       const tank = tankLive.liters != null ? tankLive.liters : fuel.current().liters;
+      const cap = Number(settings.get('tankCapacityL')) || 0;
       header(cv, t, 'Этот месяц');
       cv.text(money(sum.total, cur), 800, 200, 88, t.text, { align: 'center', font: 'num' });
       cv.text('всего · ' + sum.count + ' записей', 800, 255, 26, t.dim || t.text, { align: 'center', font: 'label' });
-      cv.text('Топливо  ' + money(sum.fuel, cur) + (sum.liters ? '  /  ' + sum.liters.toFixed(1) + ' л' : ''), 120, 330, 30, t.text, { font: 'label' });
-      cv.text('руб/км  ' + (sum.perKm != null ? sum.perKm.toFixed(2) : '—'), 120, 375, 30, t.text, { font: 'label' });
+      cv.text('Топливо (' + fuelTypeLabel() + ')  ' + money(sum.fuel, cur)
+        + (sum.liters ? '  /  ' + sum.liters.toFixed(1) + ' л' : ''), 120, 330, 30, t.text, { font: 'label' });
+      const perLabel = cur === 'RUB' ? 'руб/км' : (cur + '/км');
+      cv.text(perLabel + '  ' + (sum.perKm != null ? sum.perKm.toFixed(2) : '—'), 120, 375, 30, t.text, { font: 'label' });
+      let tankTxt = tank != null ? Math.round(tank) + ' л' : '—';
+      if (tank != null && cap > 0) tankTxt += ' / ' + cap + ' л';
       cv.text('Пробег  ' + (odo != null ? StoreMod.fmtKm(odo) + ' км' : '—')
-        + '    Бак  ' + (tank != null ? Math.round(tank) + ' л' : '—'), 120, 420, 26, t.dim || t.text, { font: 'label' });
+        + '    Бак  ' + tankTxt, 120, 420, 26, t.dim || t.text, { font: 'label' });
       const due = store.intervals().map(function (iv) {
         return { iv: iv, st: StoreMod.intervalStatus(iv, odo) };
       }).filter(function (x) { return x.st.state === 'due' || x.st.state === 'soon'; });
@@ -586,17 +801,19 @@ mgu.run({
     }
 
     function drawAdd(cv, t) {
-      const cat = cats[catIdx];
+      const list = cats();
+      if (catIdx >= list.length) catIdx = 0;
+      const cat = list[catIdx] || { id: 'other', title: 'Прочее' };
       const cur = curSym();
       header(cv, t, 'Новая трата');
       cv.text(cat.title, 800, 180, 56, t.text, { align: 'center', font: 'bold' });
       cv.text(money(amount, cur), 800, 280, 88, t.text, { align: 'center', font: 'num' });
       if (cat.id === 'fuel') {
-        cv.text((liters > 0 ? liters.toFixed(1) : '0') + ' л', 800, 360, 40, t.dim || t.text, { align: 'center', font: 'num' });
+        cv.text(fuelTypeLabel() + ' · ' + (liters > 0 ? liters.toFixed(1) : '0') + ' л', 800, 360, 36, t.dim || t.text, { align: 'center', font: 'num' });
       }
       const stepHint = (cat.id === 'fuel' && adjMode >= ADJ_STEPS.length)
         ? ('+' + L_STEPS[(adjMode - ADJ_STEPS.length) % L_STEPS.length] + ' л')
-        : ('+' + ADJ_STEPS[adjMode % ADJ_STEPS.length] + ' руб');
+        : ('+' + ADJ_STEPS[adjMode % ADJ_STEPS.length]);
       cv.text('Выбор — категория · Изменить — ' + stepHint + ' (2× шаг) · Действие — сумма/сохранить', 800, 480, 20, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
@@ -629,7 +846,7 @@ mgu.run({
         const y = 160 + i * 68;
         if ((start + i) === journalIdx) cv.fillRect(60, y - 36, 1480, 60, 'rgba(255,255,255,0.08)');
         cv.text(e.date, 90, y, 26, t.dim || t.text, { font: 'label' });
-        cv.text(StoreMod.categoryTitle(e.category), 280, y, 30, t.text, { font: 'bold' });
+        cv.text(store.categoryTitle(e.category), 280, y, 30, t.text, { font: 'bold' });
         cv.text(money(e.amount, cur), 1480, y, 30, t.text, { align: 'right', font: 'num' });
       }
       cv.text('Выбор — строка · Действие — удалить', 800, 510, 22, t.dim || t.text, { align: 'center', font: 'label' });
@@ -679,6 +896,22 @@ mgu.run({
       cv.text('Выбор — строка · Изменить — новая · Действие — открыть меню правки', 800, 512, 18, t.dim || t.text, { align: 'center', font: 'label' });
     }
 
+    function drawSettings(cv, t) {
+      const rows = settingsRows();
+      header(cv, t, 'Настройки');
+      if (settingsIdx >= rows.length) settingsIdx = 0;
+      const start = Math.max(0, Math.min(settingsIdx - 2, rows.length - 5));
+      for (let i = 0; i < 5; i++) {
+        const row = rows[start + i];
+        if (!row) break;
+        const y = 155 + i * 62;
+        if ((start + i) === settingsIdx) cv.fillRect(60, y - 30, 1480, 56, 'rgba(255,255,255,0.08)');
+        cv.text(row.title, 100, y, 30, t.text, { font: 'bold' });
+        cv.text(row.value, 1480, y, 28, t.dim || t.text, { align: 'right', font: 'label' });
+      }
+      cv.text('Выбор — строка · Изменить / Действие — открыть настройку', 800, 512, 20, t.dim || t.text, { align: 'center', font: 'label' });
+    }
+
     ctx.loop('MAIN', 8, guard('draw', async function () {
       tick++;
       if (page !== 'intervals') watchCbs(false);
@@ -694,11 +927,12 @@ mgu.run({
       else if (page === 'journal') drawJournal(cv, t);
       else if (page === 'intervals') drawIntervals(cv, t);
       else if (page === 'works') drawWorks(cv, t);
+      else if (page === 'settings') drawSettings(cv, t);
       else drawSummary(cv, t);
       await ui.image('MAIN_GFX', cv);
     }));
 
     if (store.getDraft()) page = 'draft';
-    log.info('car_expenses started v0.3 sheets UI');
+    log.info('car_expenses started v0.4 settings + categories');
   },
 });

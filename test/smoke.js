@@ -60,4 +60,14 @@ const custom = store.saveWork({
 });
 assert.strictEqual(custom.title, 'Полировка фар');
 
+const cats0 = store.categories();
+assert.ok(cats0.length >= 7);
+assert.ok(cats0.some(function (c) { return c.id === 'tolls'; }));
+const added = store.addCategory({ id: 'charging', title: 'Зарядка EV' });
+assert.ok(added);
+assert.ok(store.categories().some(function (c) { return c.id === 'charging'; }));
+assert.strictEqual(store.removeCategory('fuel'), false); // core
+assert.strictEqual(store.removeCategory('charging'), true);
+assert.strictEqual(StoreMod.fuelTypeTitle('ai98'), 'АИ-98');
+
 console.log('smoke ok');

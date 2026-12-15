@@ -59,6 +59,7 @@ FuelWatch.prototype.ingest = function (raw) {
   if (prev.liters != null && cur.liters != null && cur.liters - prev.liters >= thr) {
     const liters = Math.round((cur.liters - prev.liters) * 10) / 10;
     const price = Number(this.settingsGet('fuelPrice')) || 0;
+    const fuelType = this.settingsGet('fuelType') || 'ai95';
     draft = {
       category: 'fuel',
       liters: liters,
@@ -66,6 +67,8 @@ FuelWatch.prototype.ingest = function (raw) {
       tankBefore: prev.liters,
       tankAfter: cur.liters,
       suggestedAmount: price > 0 ? Math.round(liters * price) : null,
+      fuelType: fuelType,
+      note: fuelType,
       at: Date.now(),
       auto: true,
     };
