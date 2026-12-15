@@ -4,6 +4,7 @@ preview/
 preview-rich/
 _upstream/
 apps/car_expenses/kit
+apps/cabin_lights/kit
 *.log
 .DS_Store
 Thumbs.db
