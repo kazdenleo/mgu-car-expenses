@@ -1,0 +1,60 @@
+{
+  "id": "car_expenses",
+  "title": "Расходы",
+  "description": "Учёт расходов на авто: заправки с автоопределением по баку, журнал, сводка ₽/км, интервалы CBS",
+  "texts": {
+    "en": {
+      "title": "Expenses",
+      "description": "Car expenses: auto fuel fill detection from tank level, journal, ₽/km summary, CBS service items"
+    },
+    "ru": {
+      "title": "Расходы",
+      "description": "Учёт расходов на авто: заправки с автоопределением по баку, журнал, сводка ₽/км, интервалы CBS"
+    }
+  },
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "OAEX",
+  "iconGlyph": "wrench",
+  "autostart": true,
+  "mguHmi": ["ID7", "ID8"],
+  "requires": { "idrive7-renderd": "2.1.15" },
+  "signals": {
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "odometer and tank for fill detection and ₽/km",
+      "statusRangeTankStatus": "rs"
+    },
+    "de.bmw.infotainment.KombiInterface_2": {
+      "_optional": "BMW Condition Based Service list",
+      "cbsDataServiceList": "rs",
+      "cbsDataSBA": "rs",
+      "_methods": ["requestCBSServiceHint"]
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "speed for demo / parked heuristics",
+      "statusCarSpeed2": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Расходы",
+      "buttons": [
+        ["BTN_PAGE", "Вкладка"],
+        ["BTN_SELECT", "Выбор"],
+        ["BTN_ADJ", "Изменить"],
+        ["BTN_GO", "Действие"]
+      ]
+    }
+  ],
+  "settings": [
+    {"key": "fuelPrice", "label": "Цена литра по умолчанию", "type": "number", "unit": "₽", "default": 60, "steps": [45, 50, 55, 58, 60, 62, 65, 70, 75, 80]},
+    {"key": "fillThresholdL", "label": "Порог заправки", "type": "number", "unit": "л", "default": 3, "steps": [2, 3, 4, 5, 8]},
+    {"key": "currency", "label": "Валюта", "type": "choice", "default": "RUB", "options": [["RUB", "₽ рубли"], ["EUR", "€ euro"], ["USD", "$ USD"]]},
+    {"key": "theme", "label": "Colour theme", "type": "choice", "default": "m_tricolour", "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]]},
+    {"key": "layout", "label": "Screen layout", "type": "choice", "default": "full", "options": [["full", "Full screen"], ["standard", "Standard"]]},
+    {"key": "renderer", "label": "Renderer", "type": "choice", "default": "auto", "options": [["auto", "GPU 60 fps (default)"], ["software", "Software"]]},
+    {"key": "demo", "label": "Demo data", "type": "choice", "default": "auto", "options": [["auto", "Auto"], ["on", "Always"], ["off", "Never"]]}
+  ]
+}

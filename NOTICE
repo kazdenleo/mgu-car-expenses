@@ -1,0 +1,8 @@
+This repository vendors the MGU app kit from:
+
+  https://github.com/cauliflowermossgrape/idrive7-apps
+
+under the MIT License (see LICENSE-kit.txt). The kit is used to build
+installable Online App Platform packages for BMW iDrive 7 / iDrive 8 (MGU).
+
+Application code under apps/car_expenses/ is separate and covered by LICENSE.

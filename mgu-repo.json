@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "components": [
+    {
+      "id": "car_expenses",
+      "kind": "app",
+      "path": "apps/car_expenses",
+      "manifest": "app.json",
+      "title": "Расходы",
+      "description": "Учёт расходов на авто: автозаправка по уровню бака, журнал, сводка, CBS",
+      "mguHmi": ["ID7", "ID8"],
+      "requires": { "idrive7-renderd": "2.1.15" },
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": ["kit/runtime", "kit/platform", "kit/tools", "kit/icons", "kit/localization"]
+      }
+    }
+  ]
+}

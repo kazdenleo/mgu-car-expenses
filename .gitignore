@@ -1,0 +1,8 @@
+oap-sdk/
+dist/
+_upstream/
+apps/car_expenses/kit
+*.log
+.DS_Store
+Thumbs.db
+node_modules/
