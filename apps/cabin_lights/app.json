@@ -1,0 +1,73 @@
+{
+  "id": "cabin_lights",
+  "title": "Подсветка",
+  "description": "Безопасная ambient-подсветка: штатные цвета BMW, режим езды, мягкая реакция на обороты. Без LIN/стробоскопа.",
+  "texts": {
+    "en": {
+      "title": "Cabin lights",
+      "description": "Safe ambient light: OEM BMW colour slots, drive-mode colours, gentle RPM mapping. No LIN/strobe."
+    },
+    "ru": {
+      "title": "Подсветка",
+      "description": "Штатные цвета BMW, цвет по режиму езды, мягко по оборотам. Без записи в BDC LIN и без стробоскопа."
+    }
+  },
+  "version": "0.1.0",
+  "vendor": "custom",
+  "loggingId": "OACL",
+  "iconGlyph": "bulb",
+  "autostart": true,
+  "mguHmi": ["ID7", "ID8"],
+  "requires": { "idrive7-renderd": "2.1.15" },
+  "signals": {
+    "de.bmw.infotainment.misc.ComfortFunctionIuK": {
+      "_optional": "OEM ambient colour slots (FARBAUSWAHL_1..12)",
+      "statusAmbientLightInteriorColour": "rs",
+      "ambientLightInteriorColour": "w"
+    },
+    "de.bmw.infotainment.drivingexcitement.FES": {
+      "_optional": "driving mode for colour follow",
+      "statusFESVehicleDynamicSwitchHMI": "rs"
+    },
+    "de.bmw.infotainment.vehicle.CDS": {
+      "_optional": "engine RPM for gentle colour map",
+      "statusEngineSpeed2": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "speed (demo / parked heuristics)",
+      "statusCarSpeed2": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Подсветка",
+      "buttons": [
+        ["BTN_PAGE", "Вкладка"],
+        ["BTN_SELECT", "Выбор"],
+        ["BTN_ADJ", "Изменить"],
+        ["BTN_GO", "Действие"]
+      ]
+    }
+  ],
+  "settings": [
+    {"key": "mode", "label": "Режим", "type": "choice", "default": "off", "options": [["off", "Выкл (штатно)"], ["manual", "Ручной цвет"], ["drive", "По режиму езды"], ["rpm", "По оборотам"]]},
+    {"key": "manualSlot", "label": "Ручной слот BMW", "type": "number", "default": 1, "steps": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "sport", "label": "Цвет Sport", "type": "number", "default": 3, "steps": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "comfort", "label": "Цвет Comfort", "type": "number", "default": 1, "steps": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "eco", "label": "Цвет Eco", "type": "number", "default": 7, "steps": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "hybrid", "label": "Цвет Hybrid", "type": "number", "default": 5, "steps": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "electric", "label": "Цвет Electric", "type": "number", "default": 9, "steps": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "adaptive", "label": "Цвет Adaptive", "type": "number", "default": 0, "steps": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "rpmIdleSlot", "label": "Слот на холостых", "type": "number", "default": 1, "steps": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "rpmHighSlot", "label": "Слот у красной зоны", "type": "number", "default": 3, "steps": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]},
+    {"key": "rpmRedline", "label": "Красная зона, об/мин", "type": "number", "default": 6500, "steps": [4500, 5000, 5500, 6000, 6500, 7000, 7500]},
+    {"key": "restore", "label": "Вернуть свой цвет (выкл/Stop)", "type": "choice", "default": "on", "options": [["on", "Да"], ["off", "Нет"]]},
+    {"key": "carKind", "label": "Тип авто", "type": "choice", "default": "ice", "options": [["ice", "Бензин/дизель"], ["hybrid", "PHEV"]]},
+    {"key": "theme", "label": "Colour theme", "type": "choice", "default": "m_tricolour", "options": [["m_red", "M Red"], ["m_tricolour", "M Tricolour"], ["ice", "Ice White"], ["amber", "Night Amber"]]},
+    {"key": "layout", "label": "Screen layout", "type": "choice", "default": "full", "options": [["full", "Full screen"], ["standard", "Standard"]]},
+    {"key": "renderer", "label": "Renderer", "type": "choice", "default": "auto", "options": [["auto", "GPU 60 fps (default)"], ["software", "Software"]]},
+    {"key": "demo", "label": "Demo RPM", "type": "choice", "default": "auto", "options": [["auto", "Auto"], ["on", "Always"], ["off", "Never"]]}
+  ]
+}

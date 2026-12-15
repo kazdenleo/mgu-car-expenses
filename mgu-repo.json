@@ -17,6 +17,23 @@
         "output": "dist/{id}@{version}.tgz",
         "shared": ["kit/runtime", "kit/platform", "kit/tools", "kit/icons", "kit/localization"]
       }
+    },
+    {
+      "id": "cabin_lights",
+      "kind": "app",
+      "path": "apps/cabin_lights",
+      "manifest": "app.json",
+      "title": "Подсветка",
+      "description": "Безопасная ambient: слоты BMW, режим езды, мягко по оборотам (без LIN/стробоскопа)",
+      "mguHmi": ["ID7", "ID8"],
+      "requires": { "idrive7-renderd": "2.1.15" },
+      "build": {
+        "python": "kit/tools/build.py",
+        "args": ["{id}"],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": ["kit/runtime", "kit/platform", "kit/tools", "kit/icons", "kit/localization"]
+      }
     }
   ]
 }
