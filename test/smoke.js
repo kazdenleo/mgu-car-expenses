@@ -27,4 +27,37 @@ assert.strictEqual(draft.liters, 35);
 assert.strictEqual(draft.suggestedAmount, 2100);
 assert.ok(store.getDraft());
 
+const w = store.saveWork({
+  typeId: 'oil',
+  date: '2026-12-01',
+  odometerKm: 12000,
+  amount: 4500,
+});
+assert.strictEqual(w.title.indexOf('масла') >= 0 || w.typeId === 'oil', true);
+const oil = store.intervalById('oil');
+assert.strictEqual(oil.lastDoneKm, 12000);
+assert.strictEqual(oil.lastDoneDate, '2026-12-01');
+const st = StoreMod.intervalStatus(oil, 12500, '2026-12-15');
+assert.ok(st.state === 'ok' || st.state === 'soon');
+
+store.saveWork({
+  id: w.id,
+  typeId: 'oil',
+  date: '2026-12-10',
+  odometerKm: 12100,
+  amount: 4500,
+  skipExpense: true,
+});
+assert.strictEqual(store.workById(w.id).odometerKm, 12100);
+assert.strictEqual(store.intervalById('oil').lastDoneKm, 12100);
+
+const custom = store.saveWork({
+  typeId: 'other',
+  title: 'Полировка фар',
+  date: '2026-12-12',
+  odometerKm: 12200,
+  amount: 0,
+});
+assert.strictEqual(custom.title, 'Полировка фар');
+
 console.log('smoke ok');

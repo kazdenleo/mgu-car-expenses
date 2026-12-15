@@ -7,7 +7,7 @@
       "path": "apps/car_expenses",
       "manifest": "app.json",
       "title": "Расходы",
-      "description": "Учёт расходов на авто: автозаправка по уровню бака, журнал, сводка, CBS",
+      "description": "Расходы, автозаправка, свои интервалы ТО и журнал работ",
       "mguHmi": ["ID7", "ID8"],
       "requires": { "idrive7-renderd": "2.1.15" },
       "build": {
