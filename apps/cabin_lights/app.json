@@ -12,7 +12,7 @@
       "description": "Штатные цвета BMW, режим езды и обороты; эффекты LIN поворотник/дверь/аварийка. Без стробоскопа."
     }
   },
-  "version": "0.2.0",
+  "version": "0.2.1",
   "vendor": "custom",
   "loggingId": "OACL",
   "iconGlyph": "bulb",

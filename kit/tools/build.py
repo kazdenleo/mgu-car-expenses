@@ -733,9 +733,11 @@ def build(app_id, language='en', preview_only=False):
             p = os.path.join(src, 'javascript', 'kit', 'locales', name)
             if os.path.exists(p):
                 os.remove(p)
-    if language == 'ru':
-        shutil.copy(os.path.join(KIT, 'localization', 'fonts', 'cyrillic-ru.json'),
-                    os.path.join(src, 'javascript', 'kit', 'fonts', 'cyrillic.json'))
+    # Always ship the Cyrillic atlas. Canvas UIs in this repo hardcode Russian labels; an
+    # English-language Store package used to omit fonts/cyrillic.json, so every letter became "?".
+    # Atlas is small (~53 KB, 1024x230) and does not crowd the renderer's glyph shelves.
+    shutil.copy(os.path.join(KIT, 'localization', 'fonts', 'cyrillic-ru.json'),
+                os.path.join(src, 'javascript', 'kit', 'fonts', 'cyrillic.json'))
     if language == 'es':
         # The Latin atlases with the Spanish letters added (kit/tools/bake_spanish.py); their own cacheKey
         # keeps them apart from an English app's atlases in the shared renderer.
