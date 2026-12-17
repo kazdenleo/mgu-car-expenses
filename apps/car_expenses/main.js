@@ -340,15 +340,16 @@ mgu.run({
 
     /* ---- sheets ---- */
     function kmPeriodSheet(iv) {
-      return Sheets.stepperSheet({
+      return Sheets.numpadSheet({
         title: iv.title + ' — каждые км',
         value: iv.everyKm || 10000,
-        step: 1000,
+        step: 100,
         min: 0,
         max: 200000,
+        maxDigits: 6,
         unit: 'км',
         onDone: function (v) {
-          store.setIntervalPeriod(iv.id, Math.round(v / 1000) * 1000, null);
+          store.setIntervalPeriod(iv.id, Math.round(v), null);
           say(v ? ('Каждые ' + StoreMod.fmtKm(v) + ' км') : 'По км выкл');
         },
       });
@@ -432,14 +433,15 @@ mgu.run({
         },
         onOdo: function () {
           const cur = d.odometerKm || liveOdo() || 0;
-          card.openChild(Sheets.stepperSheet({
+          card.openChild(Sheets.numpadSheet({
             title: 'Пробег',
-            value: Math.round(cur / 1000) * 1000,
-            step: 1000,
+            value: Math.round(cur),
+            step: 1,
             min: 0,
             max: 2000000,
+            maxDigits: 7,
             unit: 'км',
-            onDone: function (v) { d.odometerKm = v; },
+            onDone: function (v) { d.odometerKm = Math.round(v); },
           }));
         },
         onDate: function () {

@@ -12,7 +12,7 @@
       "description": "Расходы, автозаправка, свои интервалы ТО и журнал работ"
     }
   },
-  "version": "0.6.0",
+  "version": "0.6.1",
   "vendor": "custom",
   "loggingId": "OAEX",
   "iconGlyph": "wrench",

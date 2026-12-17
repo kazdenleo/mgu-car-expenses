@@ -256,7 +256,7 @@ function intervalCardSheet(opts) {
         ['Последний раз', (iv.lastDoneDate || '—') + (iv.lastDoneKm != null ? ' / ' + iv.lastDoneKm + ' км' : '')],
       ];
     },
-    note: 'Пробег и дата подставятся при отметке. Период — шайбой с шагом 1000 км.',
+    note: 'Пробег и дата подставятся при отметке. Период км — точный ввод.',
     actions: [
       {
         label: 'Период, км',
@@ -311,7 +311,7 @@ function workCardSheet(opts) {
         ['Сумма', (d.amount || 0) + ' руб'],
       ];
     },
-    note: d.intervalId ? ('Сбросит интервал: ' + d.intervalId) : 'Шайба в списках, шаг пробега 1000 км',
+    note: d.intervalId ? ('Сбросит интервал: ' + d.intervalId) : 'Пробег — точный ввод с клавиатуры',
     actions: [
       { label: 'Тип', run: function () { if (opts.onType) opts.onType(); return null; } },
       { label: 'Пробег', run: function () { if (opts.onOdo) opts.onOdo(); return null; } },
