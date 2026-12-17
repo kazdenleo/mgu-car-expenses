@@ -684,6 +684,14 @@ def build(app_id, language='en', preview_only=False):
             # files the app reads as they are (doom: the game as WebAssembly, its data, its licences)
             shutil.copy(os.path.join(adir, f), os.path.join(src, 'javascript', f))
         elif os.path.isdir(os.path.join(adir, f)):
+            if f == 'kit':
+                # kit comes from the shared runtime below, not the app's junction
+                continue
+            if f == 'vendor':
+                # Loose JS modules (require('./vendor/...')); packing would break Node require
+                shutil.copytree(os.path.join(adir, f), os.path.join(src, 'javascript', f))
+                print('  %s/: copied' % f)
+                continue
             # data folders go along as one compressed file, read with kit/runtime/pack.js
             # (e.g. dtc_scanner/dtc_db, the fault text database -> dtc_db.pack)
             raw, size, _ = pack_data.pack(os.path.join(adir, f), os.path.join(src, 'javascript', f + '.pack'))
