@@ -7,7 +7,7 @@ const { Feed } = require('../apps/cabin_nearby/feed');
 const app = require('../apps/cabin_nearby/app.json');
 
 assert.strictEqual(app.id, 'cabin_nearby');
-assert.strictEqual(app.version, '0.1.2');
+assert.strictEqual(app.version, '0.1.3');
 assert.ok(app.settings.some(function (s) { return s.key === 'speech'; }));
 
 const Speech = require('../apps/cabin_nearby/speech');

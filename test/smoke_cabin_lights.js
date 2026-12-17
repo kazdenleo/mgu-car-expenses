@@ -23,7 +23,7 @@ assert.deepStrictEqual(
   ['driver front']
 );
 
-assert.strictEqual(app.version, '0.2.1');
+assert.strictEqual(app.version, '0.2.2');
 assert.ok(app.signals['de.bmw.body.Light']);
 assert.ok(app.signals['com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu']);
 const turnSetting = app.settings.find((s) => s.key === 'turnGlow');
